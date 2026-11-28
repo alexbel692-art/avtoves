@@ -24,20 +24,20 @@ class FakeAmo:
         stamp = int(datetime.strptime(day, "%Y-%m-%d").replace(hour=12).timestamp())
         now = int(time.time())
         self.leads = {
-            31865331: self.lead(31865331, stamp, "Новая Москва", "Калужское шоссе", "Онуфриево", "4000", "", 501, 11, now),
-            31611863: self.lead(31611863, stamp, "Солнечногорский", "Ленинградское шоссе", "Онуфриево", "2000",
-                                "Шланг 50м, желательна первая половина дня!", 502, 12, now),
-            31603247: self.lead(31603247, stamp, "Раменский", "Рязанское шоссе", "", "3 500 л", "", 503, 11, now),
-            31573605: self.lead(31573605, stamp, "Можайский", "Можайское шоссе", "Онуфриево", "5000", "", 504, 11, now,
+            70000101: self.lead(70000101, stamp, "Новая Москва", "Калужское шоссе", "Онуфриево", "4000", "", 501, 11, now),
+            70000102: self.lead(70000102, stamp, "Солнечногорский", "Ленинградское шоссе", "Онуфриево", "2000",
+                                "Шланг 30 м, лучше до обеда!", 502, 12, now),
+            70000103: self.lead(70000103, stamp, "Раменский", "Рязанское шоссе", "", "3 500 л", "", 503, 11, now),
+            70000104: self.lead(70000104, stamp, "Можайский", "Можайское шоссе", "Онуфриево", "5000", "", 504, 11, now,
                                 status=143),
-            31613683: self.lead(31613683, None, "Истринский", "Новорижское шоссе", "Онуфриево", "2800", "", 505, 11, now),
+            70000105: self.lead(70000105, None, "Истринский", "Новорижское шоссе", "Онуфриево", "2800", "", 505, 11, now),
         }
         self.contacts = {
-            501: ("[Д] Новая Москва  -  Виталий", ["+79004445566"]),
-            502: ("[Д] Солнечногорский  -  Ирина", ["+79001112233", "89001112233"]),
-            503: ("[Д] Раменский  -  Олег", ["+79260000003"]),
-            504: ("[Д] Можайский  -  Денис", ["89002223344"]),
-            505: ("[Д] Истринский  -  Ольга", ["89007778899"]),
+            501: ("[Д] Новая Москва  -  Андрей", ["+79004445566"]),
+            502: ("[Д] Солнечногорский  -  Мария", ["+79001112233", "89001112233"]),
+            503: ("[Д] Раменский  -  Павел", ["+79260000003"]),
+            504: ("[Д] Можайский  -  Роман", ["89002223344"]),
+            505: ("[Д] Истринский  -  Елена", ["89007778899"]),
         }
 
     @staticmethod
@@ -74,7 +74,7 @@ class FakeAmo:
         url = urllib.parse.urlparse(req.full_url)
         q = urllib.parse.parse_qs(url.query)
         self.calls.append(url.path)
-        assert url.netloc == "rosavtonomg.amocrm.ru", url.netloc
+        assert url.netloc == "demo-gaz.amocrm.ru", url.netloc
         if req.get_header("Authorization") != "Bearer " + TOKEN:
             raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, io.BytesIO(b""))
         page, limit = int(q.get("page", ["1"])[0]), int(q.get("limit", ["250"])[0])
@@ -89,8 +89,8 @@ class FakeAmo:
             data = self.page("pipelines", [{"id": 9, "name": "Доставка газа", "_embedded": {"statuses": [
                 {"id": 142000, "name": "Заявка принята"}, {"id": 143, "name": "Закрыто и не реализовано"}]}}], page, limit)
         elif path == "users":
-            data = self.page("users", [{"id": 11, "name": "Красиков Иван Геннадьевич"},
-                                       {"id": 12, "name": "Захарченко Никита Алексеевич"}], page, limit)
+            data = self.page("users", [{"id": 11, "name": "Смирнова Анна Викторовна"},
+                                       {"id": 12, "name": "Кузнецов Дмитрий Олегович"}], page, limit)
         elif path == "contacts":
             ids = [int(x) for x in q.get("filter[id][]", [])]
             data = self.page("contacts", [{"id": i, "name": self.contacts[i][0], "custom_fields_values": [
@@ -135,17 +135,17 @@ def test_amocrm_requests_to_driver_app(env):
     ctx.amocrm.opener = fake
 
     # Подключение: неверный ключ не принимается, верный — поля сделки определяются по названиям
-    assert call(public, "/api/logist/amocrm", "POST", {"domain": "https://rosavtonomg.amocrm.ru/leads/pipeline/9",
+    assert call(public, "/api/logist/amocrm", "POST", {"domain": "https://demo-gaz.amocrm.ru/leads/pipeline/9",
                                                          "token": "wrong", "enabled": True}, ctx.admin)[0] == 200
     code, res = call(public, "/api/logist/amocrm/meta", token=ctx.admin)
     assert code == 502 and "ключ" in res["error"]
-    code, s = call(public, "/api/logist/amocrm", "POST", {"domain": "rosavtonomg", "token": TOKEN, "enabled": True}, ctx.admin)
-    assert code == 200 and s["domain"] == "rosavtonomg.amocrm.ru" and s["token_set"] and "token" not in s
+    code, s = call(public, "/api/logist/amocrm", "POST", {"domain": "demo-gaz", "token": TOKEN, "enabled": True}, ctx.admin)
+    assert code == 200 and s["domain"] == "demo-gaz.amocrm.ru" and s["token_set"] and "token" not in s
     assert s["fields"] == {"day": F_DAY, "district": F_DISTRICT, "highway": F_HIGHWAY, "base": F_BASE,
                            "liters": F_LITERS, "conditions": F_COND}
     assert s["ready"]
     assert call(public, "/api/logist/amocrm", "POST", {"domain": "evil.example.com", "enabled": True}, ctx.admin)[0] == 400
-    assert call(public, "/api/logist/amocrm", "POST", {"domain": "rosavtonomg", "enabled": False}, logist)[0] == 403
+    assert call(public, "/api/logist/amocrm", "POST", {"domain": "demo-gaz", "enabled": False}, logist)[0] == 403
 
     # Обмен: закрытая и сделка без даты в заявки не попадают; база по району, если в сделке пусто
     code, res = call(public, "/api/logist/amo/sync", "POST", token=logist)
@@ -154,13 +154,13 @@ def test_amocrm_requests_to_driver_app(env):
     assert b["amo"]["ready"] and b["amo"]["last_error"] == ""
     rows = [(l["base"], l["district"], l["highway"], l["liters"], l["client"], l["phone"], l["manager"]) for l in b["leads"]]
     assert rows == [
-        ("Мотяково", "Раменский", "Рязанское шоссе", 3500.0, "[Д] Раменский - Олег", "+79260000003", "Красиков Иван Геннадьевич"),
-        ("Онуфриево", "Новая Москва", "Калужское шоссе", 4000.0, "[Д] Новая Москва - Виталий", "+79004445566",
-         "Красиков Иван Геннадьевич"),
-        ("Онуфриево", "Солнечногорский", "Ленинградское шоссе", 2000.0, "[Д] Солнечногорский - Ирина",
-         "+79001112233, 89001112233", "Захарченко Никита Алексеевич"),
+        ("Мотяково", "Раменский", "Рязанское шоссе", 3500.0, "[Д] Раменский - Павел", "+79260000003", "Смирнова Анна Викторовна"),
+        ("Онуфриево", "Новая Москва", "Калужское шоссе", 4000.0, "[Д] Новая Москва - Андрей", "+79004445566",
+         "Смирнова Анна Викторовна"),
+        ("Онуфриево", "Солнечногорский", "Ленинградское шоссе", 2000.0, "[Д] Солнечногорский - Мария",
+         "+79001112233, 89001112233", "Кузнецов Дмитрий Олегович"),
     ]
-    assert b["leads"][0]["url"] == "https://rosavtonomg.amocrm.ru/leads/detail/31603247"
+    assert b["leads"][0]["url"] == "https://demo-gaz.amocrm.ru/leads/detail/70000103"
     assert [d["name"] for d in b["drivers"]] == ["Иванов Сергей", "Петров Пётр"]
     assert b["days"] == [{"day": day, "n": 3, "free": 3}]
 
@@ -168,22 +168,22 @@ def test_amocrm_requests_to_driver_app(env):
     token, other = driver_token(public), driver_token(public, "petrov")
     call(public, "/api/app/push-token", "POST", {"token": "phone-ivanov"}, token)
     call(public, "/api/app/push-token", "POST", {"token": "phone-petrov"}, other)
-    code, res = call(public, "/api/logist/amo/assign", "POST", {"lead_id": 31611863, "driver_id": 1}, logist)
+    code, res = call(public, "/api/logist/amo/assign", "POST", {"lead_id": 70000102, "driver_id": 1}, logist)
     assert code == 200, res
     sent = wait_push(ctx, 1)
     assert sent[-1] == (("phone-ivanov",), "Новый заказ",
-                        "[Д] Солнечногорский - Ирина: 2000 л. Солнечногорский, Ленинградское шоссе")
+                        "[Д] Солнечногорский - Мария: 2000 л. Солнечногорский, Ленинградское шоссе")
     me = call(public, "/api/app/me", token=token)[1]
     (o,) = me["orders"]
     assert (o["client"], o["liters"], o["day"], o["phone"], bool(o["private"])) == (
-        "[Д] Солнечногорский - Ирина", 2000.0, day, "+79001112233, 89001112233", True)
-    assert o["note"] == ("Тел.: +79001112233, 89001112233. Шланг 50м, желательна первая половина дня! "
-                         "Менеджер: Захарченко Никита Алексеевич")
-    lead = [l for l in board(public, logist, day)["leads"] if l["lead_id"] == 31611863][0]
+        "[Д] Солнечногорский - Мария", 2000.0, day, "+79001112233, 89001112233", True)
+    assert o["note"] == ("Тел.: +79001112233, 89001112233. Шланг 30 м, лучше до обеда! "
+                         "Менеджер: Кузнецов Дмитрий Олегович")
+    lead = [l for l in board(public, logist, day)["leads"] if l["lead_id"] == 70000102][0]
     assert (lead["order_status"], lead["driver"]) == ("new", "Иванов Сергей")
 
     # Передать другому водителю: первому — «Заказ снят», второму — новый заказ
-    assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": 31611863, "driver_id": 2}, logist)[0] == 200
+    assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": 70000102, "driver_id": 2}, logist)[0] == 200
     sent = wait_push(ctx, 3)
     assert sent[1][:2] == (("phone-ivanov",), "Заказ снят") and sent[2][:2] == (("phone-petrov",), "Новый заказ")
     assert call(public, "/api/app/me", token=token)[1]["orders"] == []
@@ -192,36 +192,36 @@ def test_amocrm_requests_to_driver_app(env):
     assert len(clients) == 1 and clients[0]["private"] == 1 and clients[0]["phone"] == "+79001112233, 89001112233"
 
     # Сделку поменяли в amoCRM: водитель видит новые литры; закрыли — заказ снимается
-    fake.update(31611863, fields={F_LITERS: "2500"})
+    fake.update(70000102, fields={F_LITERS: "2500"})
     assert call(public, "/api/logist/amo/sync", "POST", token=logist)[0] == 200
     assert call(public, "/api/app/me", token=other)[1]["orders"][0]["liters"] == 2500.0
     assert wait_push(ctx, 4)[3][1] == "Заказ изменён"
-    fake.update(31611863, status_id=143)
+    fake.update(70000102, status_id=143)
     assert call(public, "/api/logist/amo/sync", "POST", token=logist)[0] == 200
     assert call(public, "/api/app/me", token=other)[1]["orders"] == []
-    assert wait_push(ctx, 5)[4] == (("phone-petrov",), "Заказ отменён", "[Д] Солнечногорский - Ирина: сделка закрыта в amoCRM")
-    assert [l["lead_id"] for l in board(public, logist, day)["leads"]] == [31603247, 31865331]
+    assert wait_push(ctx, 5)[4] == (("phone-petrov",), "Заказ отменён", "[Д] Солнечногорский - Мария: сделка закрыта в amoCRM")
+    assert [l["lead_id"] for l in board(public, logist, day)["leads"]] == [70000103, 70000101]
 
     # Снять водителя с заявки; заявку без литров отправить нельзя
-    assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": 31865331, "driver_id": 1}, logist)[0] == 200
+    assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": 70000101, "driver_id": 1}, logist)[0] == 200
     assert len(call(public, "/api/app/me", token=token)[1]["orders"]) == 1
-    assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": 31865331, "driver_id": None}, logist)[0] == 200
+    assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": 70000101, "driver_id": None}, logist)[0] == 200
     assert call(public, "/api/app/me", token=token)[1]["orders"] == []
-    fake.update(31603247, fields={F_LITERS: ""})
+    fake.update(70000103, fields={F_LITERS: ""})
     call(public, "/api/logist/amo/sync", "POST", token=logist)
-    code, res = call(public, "/api/logist/amo/assign", "POST", {"lead_id": 31603247, "driver_id": 1}, logist)
+    code, res = call(public, "/api/logist/amo/assign", "POST", {"lead_id": 70000103, "driver_id": 1}, logist)
     assert code == 400 and "литры" in res["error"]
 
     # Водитель выполнил заявку — на доске «Выполнена» с фактом
-    assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": 31865331, "driver_id": 1}, logist)[0] == 200
+    assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": 70000101, "driver_id": 1}, logist)[0] == 200
     oid = call(public, "/api/app/me", token=token)[1]["orders"][0]["id"]
     op = {"op_id": "a1", "type": "unload", "id": "amo-1", "plate": "Т100АА26", "trailer": "АВ123477", "liters": 3980,
           "order_id": oid, "paid": True, "at": datetime.now().astimezone().isoformat()}
     assert call(public, "/api/app/sync", "POST", {"ops": [op]}, token)[1]["results"][0]["ok"]
-    lead = [l for l in board(public, logist, day)["leads"] if l["lead_id"] == 31865331][0]
+    lead = [l for l in board(public, logist, day)["leads"] if l["lead_id"] == 70000101][0]
     assert (lead["order_status"], lead["fact"], lead["paid"], lead["plate"]) == ("done", 3980.0, "yes", "Т100АА26")
     assert (lead["seal"], lead["warranty"], lead["color"]) == ("", None, "#1d5fbf")     # старое приложение: не указано
-    code, res = call(public, "/api/logist/amo/assign", "POST", {"lead_id": 31865331, "driver_id": 2}, logist)
+    code, res = call(public, "/api/logist/amo/assign", "POST", {"lead_id": 70000101, "driver_id": 2}, logist)
     assert code == 400 and "выполнена" in res["error"]
 
     # Доступ: настройки — только администратору, доска — только логисту
@@ -239,7 +239,7 @@ def test_amocrm_requests_in_browser(env):
     day = datetime.now().strftime("%Y-%m-%d")
     tomorrow = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
     fake = FakeAmo(day)
-    fake.leads[31613683] = FakeAmo.lead(31613683, int(datetime.strptime(tomorrow, "%Y-%m-%d").replace(hour=12).timestamp()),
+    fake.leads[70000105] = FakeAmo.lead(70000105, int(datetime.strptime(tomorrow, "%Y-%m-%d").replace(hour=12).timestamp()),
                                         "Истринский", "Новорижское шоссе", "Онуфриево", "2800", "", 505, 11, int(time.time()))
     ctx.amocrm.opener = fake
     SHOTS.mkdir(exist_ok=True)
@@ -267,7 +267,7 @@ def test_amocrm_requests_in_browser(env):
         login("admin", admin_password(ctx))
         page.click("nav button[data-tab='amocrm']")
         page.click("#amo-setup")
-        page.fill("dialog input[name='domain']", "rosavtonomg.amocrm.ru")
+        page.fill("dialog input[name='domain']", "demo-gaz.amocrm.ru")
         page.fill("dialog input[name='token']", TOKEN)
         page.select_option("dialog select[name='enabled']", "1")
         page.click("dialog button[type='submit']")
@@ -286,14 +286,14 @@ def test_amocrm_requests_in_browser(env):
         expect(page.locator(".req-base h2")).to_have_text(["Мотяково", "Онуфриево"])
         expect(page.locator("#req-total")).to_have_text("9\xa0500")
         expect(page.locator(".req-days button")).to_have_count(2)
-        row = page.locator("tr[data-lead='31865331']")
+        row = page.locator("tr[data-lead='70000101']")
         expect(row).to_contain_text("Водитель не назначен")
         row.locator("select").select_option(label="Иванов Сергей")
-        expect(page.locator("tr[data-lead='31865331']")).to_contain_text("У водителя в приложении")
-        expect(page.locator("tr[data-lead='31865331'] select")).to_have_value("1")
-        expect(page.locator("tr[data-lead='31865331']")).not_to_have_class("free")
-        page.locator("tr[data-lead='31611863'] select").select_option(label="Петров Пётр")
-        expect(page.locator("tr[data-lead='31611863']")).to_contain_text("У водителя в приложении")
+        expect(page.locator("tr[data-lead='70000101']")).to_contain_text("У водителя в приложении")
+        expect(page.locator("tr[data-lead='70000101'] select")).to_have_value("1")
+        expect(page.locator("tr[data-lead='70000101']")).not_to_have_class("free")
+        page.locator("tr[data-lead='70000102'] select").select_option(label="Петров Пётр")
+        expect(page.locator("tr[data-lead='70000102']")).to_contain_text("У водителя в приложении")
         page.screenshot(path=SHOTS / "amocrm-requests.png", full_page=True)
 
         # Завтрашний день — одна заявка
@@ -303,7 +303,7 @@ def test_amocrm_requests_in_browser(env):
         browser.close()
     assert errors == []
     orders = ctx.db.q("SELECT driver_id, liters, amo_lead_id FROM orders ORDER BY id")
-    assert [(o["driver_id"], o["liters"], o["amo_lead_id"]) for o in orders] == [(1, 4000.0, 31865331), (2, 2000.0, 31611863)]
+    assert [(o["driver_id"], o["liters"], o["amo_lead_id"]) for o in orders] == [(1, 4000.0, 70000101), (2, 2000.0, 70000102)]
 
 
 def hook(public, secret, body: str):
@@ -326,15 +326,15 @@ def wait_for(check, what):
 
 def test_parse_amocrm_webhook():
     from app.amocrm import hook_leads, parse_form
-    body = ("leads%5Bupdate%5D%5B0%5D%5Bid%5D=31865331&leads%5Bupdate%5D%5B0%5D%5Bstatus_id%5D=45097963"
+    body = ("leads%5Bupdate%5D%5B0%5D%5Bid%5D=70000101&leads%5Bupdate%5D%5B0%5D%5Bstatus_id%5D=45097963"
             "&leads%5Bupdate%5D%5B0%5D%5Bcustom_fields%5D%5B0%5D%5Bid%5D=828019"
             "&leads%5Bupdate%5D%5B0%5D%5Bcustom_fields%5D%5B0%5D%5Bvalues%5D%5B0%5D%5Bvalue%5D=4500"
-            "&leads%5Bstatus%5D%5B0%5D%5Bid%5D=31611863&leads%5Bdelete%5D%5B0%5D%5Bid%5D=31603247"
-            "&account%5Bsubdomain%5D=rosavtonomg")
+            "&leads%5Bstatus%5D%5B0%5D%5Bid%5D=70000102&leads%5Bdelete%5D%5B0%5D%5Bid%5D=70000103"
+            "&account%5Bsubdomain%5D=demo-gaz")
     p = parse_form(body.encode())
     assert p["leads"]["update"][0]["custom_fields"][0]["values"][0]["value"] == "4500"
-    assert p["account"]["subdomain"] == "rosavtonomg"
-    assert hook_leads(p) == ({31865331, 31611863}, {31603247})
+    assert p["account"]["subdomain"] == "demo-gaz"
+    assert hook_leads(p) == ({70000101, 70000102}, {70000103})
     assert hook_leads(parse_form(b"contacts[update][0][id]=5")) == (set(), set())
     # Поля amoCRM компании (как в gaslk) узнаются по id, даже если названы иначе
     from app.amocrm import guess_fields
@@ -350,7 +350,7 @@ def test_amocrm_webhook_updates_requests_at_once(env, caplog):
     day = datetime.now().strftime("%Y-%m-%d")
     fake = FakeAmo(day)
     ctx.amocrm.opener = fake
-    s = call(public, "/api/logist/amocrm", "POST", {"domain": "rosavtonomg", "token": TOKEN, "enabled": True}, ctx.admin)[1]
+    s = call(public, "/api/logist/amocrm", "POST", {"domain": "demo-gaz", "token": TOKEN, "enabled": True}, ctx.admin)[1]
     url = s["hook_url"]
     assert url.startswith(public + "/api/amocrm/hook/") and "hook_secret" not in s
     secret = url.rsplit("/", 1)[1]
@@ -358,38 +358,38 @@ def test_amocrm_webhook_updates_requests_at_once(env, caplog):
     assert call(public, "/api/amo/sync", "POST", token=logist)[0] == 404
     assert call(public, "/api/logist/amo/sync", "POST", token=logist)[0] == 200
     call(public, "/api/app/push-token", "POST", {"token": "phone-ivanov"}, driver_token(public))
-    assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": 31865331, "driver_id": 1}, logist)[0] == 200
+    assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": 70000101, "driver_id": 1}, logist)[0] == 200
 
     # Чужой или пустой секрет и другой аккаунт amoCRM — отказ
-    assert hook(public, "wrong", "leads[update][0][id]=31865331")[0] == 404
-    assert hook(public, secret, "leads[update][0][id]=31865331&account[subdomain]=other")[0] == 403
+    assert hook(public, "wrong", "leads[update][0][id]=70000101")[0] == 404
+    assert hook(public, secret, "leads[update][0][id]=70000101&account[subdomain]=other")[0] == 403
 
     # Сделку изменили — вебхук, и заявка с заказом водителя обновляются без ожидания обмена
-    fake.update(31865331, fields={F_LITERS: "4500"})
-    code, res = hook(public, secret, "leads[update][0][id]=31865331&leads[update][0][status_id]=142000"
-                                     "&account[subdomain]=rosavtonomg")
+    fake.update(70000101, fields={F_LITERS: "4500"})
+    code, res = hook(public, secret, "leads[update][0][id]=70000101&leads[update][0][status_id]=142000"
+                                     "&account[subdomain]=demo-gaz")
     assert (code, res) == (200, {"ok": True, "leads": 1})
 
     def lead(lid):
         return next((x for x in call(public, f"/api/logist/amo/leads?day={day}", token=logist)[1]["leads"]
                      if x["lead_id"] == lid), None)
-    wait_for(lambda: lead(31865331)["liters"] == 4500.0, "литры из вебхука")
+    wait_for(lambda: lead(70000101)["liters"] == 4500.0, "литры из вебхука")
     wait_for(lambda: ctx.db.q("SELECT liters FROM orders")[0]["liters"] == 4500.0, "заказ водителя обновлён")
     wait_push(ctx, 2)
     assert ctx.pusher.sent[1][1] == "Заказ изменён"
 
     # Новая сделка — сразу на доске
-    fake.leads[31999999] = FakeAmo.lead(31999999, int(datetime.strptime(day, "%Y-%m-%d").replace(hour=12).timestamp()),
+    fake.leads[70000199] = FakeAmo.lead(70000199, int(datetime.strptime(day, "%Y-%m-%d").replace(hour=12).timestamp()),
                                         "Клинский", "Ленинградское шоссе", "", "6000", "Первый залив!", 501, 12,
                                         int(time.time()))
-    assert hook(public, secret, "leads[add][0][id]=31999999&account[subdomain]=rosavtonomg")[0] == 200
-    wait_for(lambda: lead(31999999) is not None, "новая сделка из вебхука")
-    assert (lead(31999999)["base"], lead(31999999)["conditions"]) == ("Онуфриево", "Первый залив!")
+    assert hook(public, secret, "leads[add][0][id]=70000199&account[subdomain]=demo-gaz")[0] == 200
+    wait_for(lambda: lead(70000199) is not None, "новая сделка из вебхука")
+    assert (lead(70000199)["base"], lead(70000199)["conditions"]) == ("Онуфриево", "Первый залив!")
 
     # Сделку удалили — заявка пропадает, заказ у водителя снимается
-    del fake.leads[31865331]
-    assert hook(public, secret, "leads[delete][0][id]=31865331&account[subdomain]=rosavtonomg")[0] == 200
-    wait_for(lambda: lead(31865331) is None, "удалённая сделка")
+    del fake.leads[70000101]
+    assert hook(public, secret, "leads[delete][0][id]=70000101&account[subdomain]=demo-gaz")[0] == 200
+    wait_for(lambda: lead(70000101) is None, "удалённая сделка")
     wait_push(ctx, 3)
     assert ctx.pusher.sent[2][1] == "Заказ отменён"
     st = call(public, "/api/logist/amocrm", token=ctx.admin)[1]
@@ -397,17 +397,17 @@ def test_amocrm_webhook_updates_requests_at_once(env, caplog):
     # Каждый вебхук виден в журнале сервера (journalctl -u avtoves)
     text = caplog.text
     assert "amoCRM вебхук отклонён: неверный адрес" in text and "amoCRM вебхук отклонён: Вебхук от другого аккаунта" in text
-    assert "amoCRM вебхук принят: события update, изменены сделки 31865331, удалены —" in text
-    assert "amoCRM вебхук принят: события add, изменены сделки 31999999" in text
-    assert "amoCRM вебхук принят: события delete, изменены сделки —, удалены 31865331" in text
+    assert "amoCRM вебхук принят: события update, изменены сделки 70000101, удалены —" in text
+    assert "amoCRM вебхук принят: события add, изменены сделки 70000199" in text
+    assert "amoCRM вебхук принят: события delete, изменены сделки —, удалены 70000101" in text
     assert "amoCRM вебхук обработан: сделок 1, изменилось заявок 1" in text
     assert "amoCRM обмен: получено сделок" in text
 
     # Новый адрес: старый перестаёт работать
-    s2 = call(public, "/api/logist/amocrm", "POST", {"domain": "rosavtonomg", "enabled": True, "new_hook_secret": True},
+    s2 = call(public, "/api/logist/amocrm", "POST", {"domain": "demo-gaz", "enabled": True, "new_hook_secret": True},
               ctx.admin)[1]
     assert s2["hook_url"] != url
-    assert hook(public, secret, "leads[update][0][id]=31611863")[0] == 404
+    assert hook(public, secret, "leads[update][0][id]=70000102")[0] == 404
 
 
 def test_driver_calls_client_and_opens_yandex_navigator(env):
@@ -417,11 +417,11 @@ def test_driver_calls_client_and_opens_yandex_navigator(env):
     ctx, local, public, logist = env
     day = datetime.now().strftime("%Y-%m-%d")
     ctx.amocrm.opener = FakeAmo(day)
-    call(public, "/api/logist/amocrm", "POST", {"domain": "rosavtonomg", "token": TOKEN, "enabled": True}, ctx.admin)
+    call(public, "/api/logist/amocrm", "POST", {"domain": "demo-gaz", "token": TOKEN, "enabled": True}, ctx.admin)
     call(public, "/api/logist/amo/sync", "POST", token=logist)
-    for lid in (31611863, 31603247):               # два номера / один номер; адрес без координат
+    for lid in (70000102, 70000103):               # два номера / один номер; адрес без координат
         assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": lid, "driver_id": 1}, logist)[0] == 200
-    ctx.db.x("UPDATE orders SET lat=55.75, lon=37.62 WHERE amo_lead_id=31603247")
+    ctx.db.x("UPDATE orders SET lat=55.75, lon=37.62 WHERE amo_lead_id=70000103")
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page(viewport={"width": 390, "height": 844}, device_scale_factor=2)
@@ -435,7 +435,7 @@ def test_driver_calls_client_and_opens_yandex_navigator(env):
         page.fill("#password", PASSWORD)
         page.click("#enter")
         first, second = page.locator("#orders article").nth(0), page.locator("#orders article").nth(1)
-        expect(first).to_contain_text("[Д] Солнечногорский - Ирина")
+        expect(first).to_contain_text("[Д] Солнечногорский - Мария")
         expect(first.locator("button.call")).to_have_text("Позвонить")
         expect(first.locator("button.nav")).to_have_text("Маршрут")
         page.screenshot(path=SHOTS / "app-call-route.png")
@@ -480,7 +480,7 @@ def test_driver_colors_seal_and_warranty(env):
     ctx, local, public, logist = env
     day = datetime.now().strftime("%Y-%m-%d")
     ctx.amocrm.opener = FakeAmo(day)
-    call(public, "/api/logist/amocrm", "POST", {"domain": "rosavtonomg", "token": TOKEN, "enabled": True}, ctx.admin)
+    call(public, "/api/logist/amocrm", "POST", {"domain": "demo-gaz", "token": TOKEN, "enabled": True}, ctx.admin)
     call(public, "/api/logist/amo/sync", "POST", token=logist)
     # Цвета разные сразу; администратор может поменять
     colors = {d["name"]: d["color"] for d in call(public, "/api/logist/refs", token=ctx.admin)[1]["drivers"]}
@@ -492,10 +492,10 @@ def test_driver_colors_seal_and_warranty(env):
                 ctx.admin)[0] == 400
     assert call(public, "/api/logist/drivers", "POST", {"id": 2, "name": "Петров Пётр", "login": "petrov", "color": "#AE3EC9"},
                 ctx.admin)[0] == 200
-    for lid, did in ((31865331, 1), (31611863, 2), (31603247, 1)):
+    for lid, did in ((70000101, 1), (70000102, 2), (70000103, 1)):
         assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": lid, "driver_id": did}, logist)[0] == 200
     b = call(public, f"/api/logist/amo/leads?day={day}", token=logist)[1]
-    assert {l["lead_id"]: l["color"] for l in b["leads"]} == {31603247: "#1d5fbf", 31865331: "#1d5fbf", 31611863: "#ae3ec9"}
+    assert {l["lead_id"]: l["color"] for l in b["leads"]} == {70000103: "#1d5fbf", 70000101: "#1d5fbf", 70000102: "#ae3ec9"}
 
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
@@ -539,15 +539,15 @@ def test_driver_colors_seal_and_warranty(env):
         desk.fill("#l-pass", "parol-logista")
         desk.click("#l-enter")
         desk.click("nav button[data-tab='requests']")
-        expect(desk.locator("tr[data-lead='31611863']")).to_have_class("drv")
-        assert desk.locator("tr[data-lead='31611863']").get_attribute("style") == "--drv:#ae3ec9"
+        expect(desk.locator("tr[data-lead='70000102']")).to_have_class("drv")
+        assert desk.locator("tr[data-lead='70000102']").get_attribute("style") == "--drv:#ae3ec9"
         expect(desk.locator("#drv-legend button[data-driver]")).to_have_count(2)
         expect(desk.locator("#drv-legend button[data-driver]").first).to_contain_text("Иванов Сергей")
         expect(desk.locator("nav button[data-tab='clients']")).to_have_count(0)      # раздел «Клиенты» скрыт
         # Клик по водителю — только его заявки на день; ещё клик или «Все водители» — снова все
         desk.click("#drv-legend button[data-driver='1']")
         expect(desk.locator("#requests tbody tr")).to_have_count(2)
-        expect(desk.locator("tr[data-lead='31611863']")).to_have_count(0)
+        expect(desk.locator("tr[data-lead='70000102']")).to_have_count(0)
         expect(desk.locator("#drv-picked")).to_contain_text("Иванов Сергей: заявок на")
         expect(desk.locator("#drv-picked")).to_contain_text("осталось сделать: 1")
         expect(desk.locator("#drv-legend button[data-driver='1']")).to_have_attribute("aria-pressed", "true")
@@ -558,7 +558,7 @@ def test_driver_colors_seal_and_warranty(env):
         expect(desk.locator("#requests tbody tr")).to_have_count(1)
         desk.click("#drv-legend button[data-driver='2']")
         expect(desk.locator("#drv-picked")).to_have_count(0)
-        expect(desk.locator("tr[data-lead='31865331']")).to_contain_text("пломба № ГП 004512, талон выдан")
+        expect(desk.locator("tr[data-lead='70000101']")).to_contain_text("пломба № ГП 004512, талон выдан")
         desk.screenshot(path=SHOTS / "amocrm-colors.png", full_page=True)
         # В отчёте выгрузок и в Excel
         desk.click("nav button[data-tab='report']")

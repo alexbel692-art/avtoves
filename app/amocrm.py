@@ -105,7 +105,7 @@ class AmoError(Exception):
 
 
 def clean_domain(value: str) -> str:
-    """«https://rosavtonomg.amocrm.ru/leads/...» или «rosavtonomg» → «rosavtonomg.amocrm.ru»."""
+    """«https://company.amocrm.ru/leads/...» или «company» → «company.amocrm.ru»."""
     v = str(value or "").strip().lower()
     v = re.sub(r"^https?://", "", v).split("/")[0]
     if v and "." not in v:
