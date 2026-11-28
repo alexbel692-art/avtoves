@@ -15,7 +15,12 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
+import android.content.ContentValues;
+import android.provider.MediaStore;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 
@@ -25,6 +30,10 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private WebView webView;
+    private static final int PICK_PHOTO = 7;
+    private static final int ASK_LOCATION = 8;
+    private ValueCallback<Uri[]> photoCallback;
+    private Uri cameraUri;
     private static final String POINT = "-?\\d+(\\.\\d+)?,-?\\d+(\\.\\d+)?";
     private static final String POINTS = POINT + "(~" + POINT + "){0,49}";
 
@@ -123,6 +132,17 @@ public class MainActivity extends Activity {
             return !Double.isNaN(lat) && !Double.isNaN(lon) && Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
         }
 
+        /** Подсказка «Вы на базе — взвеситься»: местоположение нужно только на телефоне, на сервер оно не уходит. */
+        @JavascriptInterface
+        public void requestLocation() {
+            runOnUiThread(() -> {
+                if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION,
+                            Manifest.permission.ACCESS_FINE_LOCATION}, ASK_LOCATION);
+                }
+            });
+        }
+
         @JavascriptInterface
         public void requestPush() {
             runOnUiThread(MainActivity.this::setUpPush);
@@ -138,7 +158,46 @@ public class MainActivity extends Activity {
         WebSettings settings = webView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setGeolocationEnabled(true);
         webView.addJavascriptInterface(new Bridge(), "Android");
+        webView.setWebChromeClient(new WebChromeClient() {
+            /** Фото пломбы: камера (Android 10+) или галерея. */
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (photoCallback != null) {
+                    photoCallback.onReceiveValue(null);
+                }
+                photoCallback = callback;
+                Intent pick = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*");
+                Intent chooser = Intent.createChooser(pick, "Фото пломбы");
+                cameraUri = null;
+                if (Build.VERSION.SDK_INT >= 29) {
+                    ContentValues values = new ContentValues();
+                    values.put(MediaStore.Images.Media.DISPLAY_NAME, "plomba_" + System.currentTimeMillis() + ".jpg");
+                    values.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                    values.put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/AvtoVes");
+                    cameraUri = getContentResolver().insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+                    if (cameraUri != null) {
+                        Intent camera = new Intent(MediaStore.ACTION_IMAGE_CAPTURE).putExtra(MediaStore.EXTRA_OUTPUT, cameraUri)
+                                .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+                        chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{camera});
+                    }
+                }
+                try {
+                    startActivityForResult(chooser, PICK_PHOTO);
+                } catch (ActivityNotFoundException e) {
+                    photoCallback = null;
+                    return false;
+                }
+                return true;
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                boolean ok = checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                callback.invoke(origin, ok, false);
+            }
+        });
         setContentView(webView);
         fitSystemBars();
         if (Build.VERSION.SDK_INT >= 33) {
@@ -177,6 +236,30 @@ public class MainActivity extends Activity {
                 finish();
             }
         });
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int requestCode, int resultCode, Intent result) {
+        super.onActivityResult(requestCode, resultCode, result);
+        if (requestCode != PICK_PHOTO || photoCallback == null) {
+            return;
+        }
+        Uri[] picked = null;
+        if (resultCode == RESULT_OK) {
+            if (result != null && result.getData() != null) {
+                picked = new Uri[]{result.getData()};        // выбрали из галереи
+                if (cameraUri != null) {
+                    getContentResolver().delete(cameraUri, null, null);   // заготовка для камеры не понадобилась
+                }
+            } else if (cameraUri != null) {
+                picked = new Uri[]{cameraUri};               // сняли камерой
+            }
+        } else if (cameraUri != null) {
+            getContentResolver().delete(cameraUri, null, null);   // съёмку отменили — пустой файл не оставляем
+        }
+        photoCallback.onReceiveValue(picked);
+        photoCallback = null;
     }
 
     private void setUpPush() {

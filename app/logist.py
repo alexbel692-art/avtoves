@@ -312,11 +312,13 @@ def init_db(db):
                              ("geo_precision", "TEXT NOT NULL DEFAULT ''"), ("geo_text", "TEXT NOT NULL DEFAULT ''"),
                              ("phone", "TEXT NOT NULL DEFAULT ''"), ("amo_contact_id", "INTEGER")]),
                 ("orders", [("lat", "REAL"), ("lon", "REAL"), ("geo_precision", "TEXT NOT NULL DEFAULT ''"),
-                            ("phone", "TEXT NOT NULL DEFAULT ''"), ("amo_lead_id", "INTEGER")]),
+                            ("phone", "TEXT NOT NULL DEFAULT ''"), ("amo_lead_id", "INTEGER"),
+                            ("go_at", "TEXT"), ("here_at", "TEXT")]),          # водитель: «Еду к клиенту», «На месте»
                 ("unloads", [("order_id", "INTEGER"), ("paid", "TEXT NOT NULL DEFAULT ''"), ("paid_at", "TEXT"),
                              ("paid_by", "TEXT NOT NULL DEFAULT ''"),
                              ("seal", "TEXT NOT NULL DEFAULT ''"),        # номер пломбы на ёмкости клиента
-                             ("warranty", "INTEGER")]),                   # гарантийный талон: 1 / 0 / NULL — не указано
+                             ("warranty", "INTEGER"),                     # гарантийный талон: 1 / 0 / NULL — не указано
+                             ("seal_photo", "TEXT NOT NULL DEFAULT ''")]),  # фото пломбы: путь в папке данных
                 ("drivers", [("color", "TEXT NOT NULL DEFAULT ''")]),
                 ("logists", [("role", "TEXT NOT NULL DEFAULT 'logist'")])):
             have = {r[1] for r in db.conn.execute(f"PRAGMA table_info({table})")}
@@ -582,10 +584,16 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 "driver": r["driver"], "driver_id": r["driver_id"], "invoice": r["invoice"],
                 "paid": r.get("paid") or "", "order_id": r.get("order_id"),
                 "seal": r.get("seal") or "", "warranty": r.get("warranty"),
-                "lpg_pct": r.get("lpg_pct"), "lpg_note": r.get("lpg_note") or ""}
+                "lpg_pct": r.get("lpg_pct"), "lpg_note": r.get("lpg_note") or "",
+                "seal_photo": bool(r.get("seal_photo"))}
 
     def combo_of(driver: dict) -> tuple[str, str]:
         last = db.q("SELECT plate, trailer FROM weighings WHERE driver_id=? ORDER BY id DESC LIMIT 1", (driver["id"],))
+        if last:
+            return last[0]["plate"], last[0].get("trailer") or ""
+        # ещё не взвешивался — машина из последней выгрузки
+        last = db.q("SELECT plate, trailer FROM unloads WHERE driver_id=? AND deleted IS NULL ORDER BY ts DESC LIMIT 1",
+                    (driver["id"],))
         if last:
             return last[0]["plate"], last[0].get("trailer") or ""
         return driver.get("plate") or "", ""
@@ -602,6 +610,45 @@ def build_routes(ctx, public: bool) -> list[Route]:
         return {"start": leg["start"], "out_l": leg["out_l"], "driver_l": leg["driver_l"], "left_l": leg["left_l"],
                 "refuel_l": leg["refuel_l"]}
 
+    tank_cache: dict[tuple, tuple[float, dict | None]] = {}
+
+    async def tank_live(plate: str, trailer: str) -> dict | None:
+        """Сколько газа в цистерне сейчас по датчику ППМ (Ставтрэк), не чаще раза в минуту на машину."""
+        if not plate or not stv.ready():
+            return None
+        key = (plate, trailer)
+        hit = tank_cache.get(key)
+        if hit and time.time() - hit[0] < 60:
+            return hit[1]
+
+        def work():
+            try:
+                readings = stv.lpg_readings(plate, trailer)
+            except Exception:  # noqa: BLE001 — нет связи со Ставтрэком: просто не показываем
+                return None
+            tanks = stv.tanks(plate, trailer)
+            pct = lpg_pct(readings, tanks)
+            if pct is None:
+                return None
+            tank = tanks.get("прицеп") or tanks.get("машина")
+            return {"pct": pct, "liters": round(tank * pct / 100) if tank else None, "tank_l": tank,
+                    "at": now_iso()}
+        try:
+            val = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(None, work), 8)
+        except asyncio.TimeoutError:
+            val = None
+        tank_cache[key] = (time.time(), val)
+        if len(tank_cache) > 500:
+            tank_cache.clear()
+        return val
+
+    def base_point() -> dict | None:
+        """Где база с весами: приложение по GPS само предлагает взвеситься."""
+        s_ = routing.settings()
+        if s_.get("base_lat") is None or s_.get("base_lon") is None:
+            return None
+        return {"lat": s_["base_lat"], "lon": s_["base_lon"], "radius_m": 400}
+
     @handler
     async def app_me(request: Request):
         d = driver_of(request)
@@ -609,6 +656,11 @@ def build_routes(ctx, public: bool) -> list[Route]:
         token = bearer(request)
         vs = db.vehicles()
         plate, trailer = combo_of(d)
+        # машину и прицеп водитель выбирает в приложении — по ним остаток и датчик цистерны
+        q = request.query_params
+        if q.get("plate") and len(norm_plate(q["plate"])[0]) >= 6:
+            plate = norm_plate(q["plate"])[0]
+            trailer = norm_plate(q["trailer"])[0] if q.get("trailer") else ""
         since = (datetime.now() - timedelta(days=8)).isoformat(timespec="seconds")
         today = datetime.now().strftime("%Y-%m-%dT00:00:00")
         mine = db.q("SELECT u.*, c.name AS client, ul.pct AS lpg_pct, ul.note AS lpg_note FROM unloads u "
@@ -627,6 +679,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
             "state_text": c["state_text"], "warning": c["warning"],
             "clients": db.q("SELECT id, name, private FROM clients WHERE active=1 ORDER BY name"),
             "orders": db.q("SELECT o.id, o.client_id, c.name AS client, c.private, o.address, o.liters, o.day, o.note, o.phone, "
+                           "o.go_at, o.here_at, "
                            "COALESCE(o.lat, c.lat) AS lat, COALESCE(o.lon, c.lon) AS lon "
                            "FROM orders o JOIN clients c ON c.id=o.client_id "
                            "WHERE o.driver_id=? AND o.status='new' ORDER BY o.day, o.pos, o.id", (d["id"],)),
@@ -636,6 +689,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
             "refuels": db.q("SELECT id, plate, station, liters, ts, comment FROM refuels WHERE driver_id=? AND deleted IS NULL "
                             "AND ts>=? ORDER BY ts DESC", (d["id"], since)),
             "road": road_info(plate),
+            "tank_live": await tank_live(plate, trailer),
+            "base": base_point(),
             "weighings": [{"id": w["id"], "ts": w["ts"], "plate": w["plate"], "trailer": w.get("trailer", ""),
                            "weight": w["weight"], "kind": w["kind"], "photo": photo_url(w["snapshots"], token)}
                           for w in db.driver_weighings(d["id"], today)],
@@ -722,6 +777,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         ts = local_ts(op.get("at"))
         comment = text(op.get("comment"), "Комментарий", 200, required=False)
         seal = text(op.get("seal"), "Номер пломбы", 40, required=False)
+        seal_jpg = photo_bytes(op.get("seal_photo"))
         warranty = int(op["warranty"]) if isinstance(op.get("warranty"), bool) else None
         order = None
         if op.get("order_id") is not None:
@@ -750,6 +806,39 @@ def build_routes(ctx, public: bool) -> list[Route]:
             db.x("UPDATE orders SET status='done', closed=?, unload_id=?, reason='' WHERE id=?", (ts, uid, order["id"]))
         refresh_invoice(uid)
         stv.on_unload(uid, plate, trailer, ts)           # сколько СУГ осталось в цистерне после выгрузки
+        if seal_jpg:
+            rel = f"seals/{ts[:7]}/{re.sub(r'[^0-9A-Za-z_-]', '', uid)[:64]}.jpg"
+            f = Path(ctx.cfg["data_dir"]) / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(seal_jpg)
+            db.x("UPDATE unloads SET seal_photo=? WHERE id=?", (rel, uid))
+
+    def photo_bytes(value) -> bytes | None:
+        """Фото с телефона (data:image/jpeg;base64,…): только JPEG, не больше 3 МБ."""
+        if not value:
+            return None
+        if not isinstance(value, str) or not value.startswith("data:image/jpeg;base64,") or len(value) > 4_200_000:
+            raise Bad("Фото пломбы: нужен снимок JPEG не больше 3 МБ")
+        import base64
+        try:
+            raw = base64.b64decode(value.split(",", 1)[1], validate=True)
+        except ValueError as exc:
+            raise Bad("Фото пломбы повреждено") from exc
+        if raw[:3] != b"\xff\xd8\xff":
+            raise Bad("Фото пломбы: нужен снимок JPEG")
+        return raw
+
+    def apply_order_status(d: dict, op: dict):
+        """Водитель: «Еду к клиенту» (go) или «На месте» (here) — логист видит сразу."""
+        found = db.q("SELECT * FROM orders WHERE id=?", (op.get("order_id"),))
+        if not found or found[0]["driver_id"] != d["id"]:
+            raise Bad("Заказ не найден")
+        stage = op.get("stage")
+        if stage not in ("go", "here"):
+            raise Bad("Неизвестное состояние заказа")
+        if found[0]["status"] != "new":
+            return
+        db.x(f"UPDATE orders SET {stage}_at=? WHERE id=?", (local_ts(op.get("at")), found[0]["id"]))
 
     def apply_refuel(d: dict, op: dict):
         """Водитель долил газ (СУГ) в цистерну на точке заправки в пути."""
@@ -817,7 +906,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
             key = op.get("op_id") if isinstance(op, dict) else None
             try:
                 kinds = {"unload": apply_unload, "delete": apply_delete, "order_fail": apply_order_fail,
-                         "refuel": apply_refuel}
+                         "refuel": apply_refuel, "order_status": apply_order_status}
                 if not isinstance(op, dict) or op.get("type") not in kinds:
                     raise Bad("Неизвестный тип записи")
                 kinds[op["type"]](d, op)
@@ -1557,6 +1646,138 @@ def build_routes(ctx, public: bool) -> list[Route]:
             push(rows[0]["driver_id"], "Заказ отменён", f"{rows[0]['client']}: {rows[0]['liters']:g} л")
         return JSONResponse({"ok": True})
 
+    # ---- фото пломбы к выгрузке
+    @handler
+    async def seal_photo(request: Request):
+        worker(request, request.query_params.get("t", ""))
+        rows = db.q("SELECT seal_photo FROM unloads WHERE id=?", (request.path_params["uid"],))
+        rel = rows[0]["seal_photo"] if rows else ""
+        f = Path(ctx.cfg["data_dir"]) / rel
+        if not rel or not re.fullmatch(r"seals/\d{4}-\d{2}/[\w-]+\.jpg", rel) or not f.is_file():
+            raise Bad("Не найдено", 404)
+        return FileResponse(f)
+
+    # ---- кабинет в реальном времени: что произошло с прошлого опроса
+    @handler
+    async def live_api(request: Request):
+        logist_of(request)
+        since = request.query_params.get("since") or (datetime.now() - timedelta(minutes=1)).isoformat(timespec="seconds")
+        ev = []
+        for u in db.q("SELECT u.created, u.driver, u.liters, c.name AS client FROM unloads u JOIN clients c ON c.id=u.client_id "
+                      "WHERE u.created>=? AND u.deleted IS NULL ORDER BY u.created", (since,)):
+            ev.append({"ts": u["created"], "kind": "unload", "text": f"{u['driver']} слил {u['liters']:g} л: {u['client']}"})
+        for o in db.q("SELECT o.*, c.name AS client, d.name AS driver FROM orders o JOIN clients c ON c.id=o.client_id "
+                      "JOIN drivers d ON d.id=o.driver_id WHERE (o.go_at>=? OR o.here_at>=? OR (o.status='failed' AND o.closed>=?))",
+                      (since, since, since)):
+            if o["status"] == "failed" and (o["closed"] or "") >= since:
+                ev.append({"ts": o["closed"], "kind": "failed", "text": f"{o['driver']}: не получилось у {o['client']} — {o['reason']}"})
+            if (o["here_at"] or "") >= since:
+                ev.append({"ts": o["here_at"], "kind": "here", "text": f"{o['driver']} на месте: {o['client']}"})
+            elif (o["go_at"] or "") >= since:
+                ev.append({"ts": o["go_at"], "kind": "go", "text": f"{o['driver']} едет к клиенту: {o['client']}"})
+        for a in db.q("SELECT client, liters, day, first_seen FROM amo_leads WHERE first_seen>=? AND lost=0", (since,)):
+            ev.append({"ts": a["first_seen"], "kind": "lead",
+                       "text": f"Новая заявка из amoCRM: {a['client']}, {(a['liters'] or 0):g} л на {a['day'][8:10]}.{a['day'][5:7]}"})
+        for r in db.q("SELECT driver, liters, station, created FROM refuels WHERE created>=? AND deleted IS NULL", (since,)):
+            ev.append({"ts": r["created"], "kind": "refuel", "text": f"{r['driver']} долил {r['liters']:g} л газа: {r['station']}"})
+        ev.sort(key=lambda e: e["ts"])
+        return JSONResponse({"now": now_iso(), "events": ev[-30:]})
+
+    # ---- поиск по всему кабинету
+    @handler
+    async def search_api(request: Request):
+        logist_of(request)
+        q = " ".join(str(request.query_params.get("q") or "").split())[:60]
+        if len(q) < 2:
+            return JSONResponse({"q": q, "results": []})
+        digits = re.sub(r"\D", "", q)
+        out = []
+        for c in db.q("SELECT id, name, phone, address FROM clients WHERE active=1"):
+            if q.casefold() in c["name"].casefold() or (len(digits) >= 4 and digits in re.sub(r"\D", "", c["phone"] or "")):
+                out.append({"kind": "Клиент", "title": c["name"], "sub": " · ".join(x for x in (c["phone"], c["address"]) if x),
+                            "tab": "report", "client_id": c["id"]})
+        for a in db.q("SELECT lead_id, client, phone, district, day, liters FROM amo_leads WHERE lost=0 ORDER BY day DESC LIMIT 2000"):
+            hay = f"{a['client']} {a['district']}".casefold()
+            if q.casefold() in hay or (len(digits) >= 4 and digits in re.sub(r"\D", "", a["phone"] or "")):
+                out.append({"kind": "Заявка", "title": a["client"], "sub": f"{a['day'][8:10]}.{a['day'][5:7]} · {a['district']} · "
+                            f"{(a['liters'] or 0):g} л", "tab": "requests", "day": a["day"], "lead_id": a["lead_id"]})
+        plate_q = norm_plate(q)[0] if re.search(r"\d", q) else ""
+        for v in db.vehicles():
+            if plate_q and plate_q[:6] in v["plate"]:
+                out.append({"kind": "Машина", "title": v["plate"], "sub": v.get("model") or "", "tab": "weighings"})
+        for d in db.q("SELECT id, name FROM drivers WHERE active=1"):
+            if q.casefold() in d["name"].casefold():
+                out.append({"kind": "Водитель", "title": d["name"], "sub": "день водителя", "tab": "timeline", "driver_id": d["id"]})
+        return JSONResponse({"q": q, "results": out[:40]})
+
+    # ---- день водителя по времени: взвешивания, заказы, выгрузки, дозаправки
+    @handler
+    async def driver_day_api(request: Request):
+        logist_of(request)
+        try:
+            did = int(request.query_params.get("driver_id") or 0)
+        except ValueError as exc:
+            raise Bad("Выберите водителя") from exc
+        day = request.query_params.get("day") or datetime.now().strftime("%Y-%m-%d")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+            raise Bad("Некорректная дата")
+        a, b = day, day + "T23:59:59"
+        ev = []
+        for w in db.q("SELECT ts, plate, trailer, weight, kind FROM weighings WHERE driver_id=? AND ts>=? AND ts<=?", (did, a, b)):
+            ev.append({"ts": w["ts"], "kind": "weigh", "title": {"arrival": "Приехал на базу", "departure": "Уехал с базы"}.get(
+                w["kind"], "Взвешивание"), "text": f"{w['plate']}{' + ' + w['trailer'] if w.get('trailer') else ''}, {w['weight']:g} кг"})
+        for o in db.q("SELECT o.*, c.name AS client FROM orders o JOIN clients c ON c.id=o.client_id WHERE o.driver_id=? "
+                      "AND (o.go_at BETWEEN ? AND ? OR o.here_at BETWEEN ? AND ? OR (o.status='failed' AND o.closed BETWEEN ? AND ?))",
+                      (did, a, b, a, b, a, b)):
+            if o["go_at"] and a <= o["go_at"] <= b:
+                ev.append({"ts": o["go_at"], "kind": "go", "title": "Едет к клиенту", "text": o["client"]})
+            if o["here_at"] and a <= o["here_at"] <= b:
+                ev.append({"ts": o["here_at"], "kind": "here", "title": "На месте", "text": o["client"]})
+            if o["status"] == "failed" and o["closed"] and a <= o["closed"] <= b:
+                ev.append({"ts": o["closed"], "kind": "failed", "title": "Не получилось", "text": f"{o['client']}: {o['reason']}"})
+        for u in db.q("SELECT u.ts, u.liters, c.name AS client FROM unloads u JOIN clients c ON c.id=u.client_id "
+                      "WHERE u.driver_id=? AND u.deleted IS NULL AND u.ts>=? AND u.ts<=?", (did, a, b)):
+            ev.append({"ts": u["ts"], "kind": "unload", "title": "Слил газ", "text": u["client"], "liters": u["liters"]})
+        for r in db.q("SELECT ts, liters, station FROM refuels WHERE driver_id=? AND deleted IS NULL AND ts>=? AND ts<=?", (did, a, b)):
+            ev.append({"ts": r["ts"], "kind": "refuel", "title": "Долил газ", "text": r["station"], "liters": r["liters"]})
+        ev.sort(key=lambda e: e["ts"])
+        return JSONResponse({"day": day, "events": ev,
+                             "unloaded": round(sum(e.get("liters", 0) for e in ev if e["kind"] == "unload"), 2),
+                             "refueled": round(sum(e.get("liters", 0) for e in ev if e["kind"] == "refuel"), 2)})
+
+    # ---- «Сегодня»: всё главное на одном экране
+    @handler
+    async def today_api(request: Request):
+        logist_of(request)
+        day = datetime.now().strftime("%Y-%m-%d")
+        leads = db.q("SELECT a.lead_id, a.liters, o.status, o.go_at, o.here_at FROM amo_leads a "
+                     "LEFT JOIN orders o ON o.id=a.order_id WHERE a.day=? AND a.lost=0", (day,))
+        cnt = {"total": len(leads), "free": 0, "assigned": 0, "go": 0, "here": 0, "done": 0, "failed": 0}
+        for x in leads:
+            st_ = x["status"]
+            if st_ in (None, "cancelled"):
+                cnt["free"] += 1
+            elif st_ == "done":
+                cnt["done"] += 1
+            elif st_ == "failed":
+                cnt["failed"] += 1
+            elif x["here_at"]:
+                cnt["here"] += 1
+            elif x["go_at"]:
+                cnt["go"] += 1
+            else:
+                cnt["assigned"] += 1
+        liters = {"plan": round(sum(x["liters"] or 0 for x in leads)),
+                  "done": round(db.q("SELECT COALESCE(SUM(liters),0) AS s FROM unloads WHERE deleted IS NULL AND ts>=?",
+                                     (day,))[0]["s"])}
+        on_road = db.q("SELECT d.name, d.color, d.id, o.go_at, o.here_at, c.name AS client FROM orders o "
+                       "JOIN drivers d ON d.id=o.driver_id JOIN clients c ON c.id=o.client_id "
+                       "WHERE o.status='new' AND (o.go_at IS NOT NULL OR o.here_at IS NOT NULL) ORDER BY o.go_at")
+        return JSONResponse({"day": day, "leads": cnt, "liters": liters,
+                             "bases": gas_bases.balances(db, density()),
+                             "on_road": [r | {"color": driver_color(r)} for r in on_road],
+                             "notices": notice_count(None)})
+
     # ---- остатки газа на базах и движение газа через базы
     @handler
     async def bases_api(request: Request):
@@ -1775,13 +1996,19 @@ def build_routes(ctx, public: bool) -> list[Route]:
         day = request.query_params.get("day") or datetime.now().strftime("%Y-%m-%d")
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
             raise Bad("Некорректная дата")
-        rows = db.q("SELECT a.*, o.status AS order_status, o.driver_id, o.reason, d.name AS driver, d.color AS dcolor, "
-                    "un.liters AS fact, "
+        rows = db.q("SELECT a.*, o.status AS order_status, o.driver_id, o.reason, o.go_at, o.here_at, d.name AS driver, "
+                    "d.color AS dcolor, un.liters AS fact, un.id AS unload_id, (un.seal_photo<>'') AS seal_photo, "
                     "un.paid, un.seal, un.warranty, un.plate AS fact_plate, ul.pct AS lpg_pct FROM amo_leads a LEFT JOIN orders o ON o.id=a.order_id LEFT JOIN drivers d ON d.id=o.driver_id "
                     "LEFT JOIN unloads un ON un.id=o.unload_id LEFT JOIN unload_lpg ul ON ul.unload_id=un.id WHERE a.day=? AND a.lost=0 "
                     "ORDER BY a.base, a.highway, a.district, a.lead_id", (day,))
-        drivers = [{"id": d["id"], "name": d["name"], "plate": combo_of(d)[0], "color": driver_color(d)}
-                   for d in db.q("SELECT * FROM drivers WHERE active=1 AND login<>'' ORDER BY name")]
+        drivers = []
+        for d in db.q("SELECT * FROM drivers WHERE active=1 AND login<>'' ORDER BY name"):
+            plate, trailer = combo_of(d)
+            tank = stv.tanks(plate, trailer)
+            road = road_info(plate)
+            drivers.append({"id": d["id"], "name": d["name"], "plate": plate, "trailer": trailer, "color": driver_color(d),
+                            "tank_l": tank.get("прицеп") or tank.get("машина"),
+                            "left_l": road["left_l"] if road else None})
         plates = {d["id"]: d["plate"] for d in drivers}
         s_ = amo.public()
         for r in rows:
@@ -2248,6 +2475,11 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/amo/leads", amo_leads),
         Route("/api/logist/stations", stations_api, methods=["GET", "POST"]),
         Route("/api/logist/bases", bases_api, methods=["GET", "POST"]),
+        Route("/api/logist/seal/{uid}", seal_photo),
+        Route("/api/logist/live", live_api),
+        Route("/api/logist/search", search_api),
+        Route("/api/logist/driver-day", driver_day_api),
+        Route("/api/logist/today", today_api),
         Route("/api/logist/bases/moves", base_move_api, methods=["POST"]),
         Route("/api/logist/bases/moves/{mid:int}", base_move_delete, methods=["DELETE"]),
         Route("/api/logist/refuels", refuels_api),
@@ -2285,11 +2517,15 @@ li{margin:4px 0}</style></head><body><main>
 <ul>
 <li>логин и имя водителя, которые завёл логист; пароль хранится на сервере только в зашифрованном (хешированном) виде;</li>
 <li>госномера тягача и полуприцепа, результаты взвешиваний на весах компании и фото машины с камер весовой;</li>
-<li>сведения о выгрузках: клиент, адрес, объём, время, отметка об оплате, комментарий водителя;</li>
+<li>сведения о выгрузках: клиент, адрес, объём, время, отметка об оплате, номер пломбы и её фото, отметка о гарантийном талоне, комментарий водителя;</li>
+<li>отметки водителя по заказу: «Еду к клиенту», «На месте», и записи о дозаправке цистерны газом;</li>
 <li>заказы, которые логист назначил водителю;</li>
 <li>технический идентификатор устройства для уведомлений (токен Firebase Cloud Messaging).</li>
 </ul>
-<p>Приложение не запрашивает доступ к местоположению, контактам, камере, микрофону и файлам телефона.</p>
+<p>Камера и галерея используются только по нажатию «Сфотографировать пломбу»: снимок уходит на сервер компании
+вместе с выгрузкой. Местоположение используется только на телефоне — чтобы подсказать водителю, что машина на базе
+и можно взвеситься; координаты телефона на сервер не передаются. Доступ к контактам, микрофону и другим файлам
+приложение не запрашивает.</p>
 <h2>Зачем</h2>
 <p>Для учёта рейсов, взвешиваний и выгрузок газа, расчёта сверки с весами, выставления счетов клиентам
 и отправки водителю уведомлений о новых заказах.</p>

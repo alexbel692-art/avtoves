@@ -255,7 +255,7 @@ def test_amocrm_requests_in_browser(env):
             page.fill("#l-pass", password)
             page.click("#l-enter")
         login("olga", "parol-logista")
-        expect(page.locator("main h1")).to_have_text("Сводка")
+        expect(page.locator("main h1")).to_have_text("Сегодня")
 
         # Заявки до подключения — подсказка, кто подключает
         page.click("nav button[data-tab='requests']")
@@ -438,6 +438,10 @@ def test_driver_calls_client_and_opens_yandex_navigator(env):
         expect(first).to_contain_text("[Д] Солнечногорский - Мария")
         expect(first.locator("button.call")).to_have_text("Позвонить")
         expect(first.locator("button.nav")).to_have_text("Маршрут")
+        # следующий заказ — крупно, остальные свёрнуты под «Дальше»
+        expect(page.locator("#more-orders summary")).to_contain_text("Дальше: 1 заказ")
+        expect(second).to_be_hidden()
+        page.click("#more-orders summary")
         page.screenshot(path=SHOTS / "app-call-route.png")
         # Снимок для страницы в Google Play (1080×2160): заказ с кнопками звонка и маршрута
         store = browser.new_page(viewport={"width": 360, "height": 720}, device_scale_factor=3, locale="ru-RU")
@@ -575,3 +579,181 @@ def test_driver_colors_seal_and_warranty(env):
     uid = ctx.db.q("SELECT id FROM unloads")[0]["id"]
     assert call(public, f"/api/logist/unloads/{uid}", "PATCH", {"seal": "ГП 004513", "warranty": False}, logist)[0] == 200
     assert dict(ctx.db.q("SELECT seal, warranty FROM unloads")[0]) == {"seal": "ГП 004513", "warranty": 0}
+
+
+def test_new_driver_app_and_dispatcher(env, tmp_path):
+    """Следующий заказ крупно, «Еду/На месте», цистерна по датчику, клавиатура, фото пломбы, база по GPS, оформление;
+    у логиста: «Сегодня», диспетчерская с перетаскиванием и загрузкой, день водителя, поиск, уведомления."""
+    import base64
+    from playwright.sync_api import expect, sync_playwright
+    from test_v2 import APP_HTML, PASSWORD
+    ctx, local, public, logist = env
+    day = datetime.now().strftime("%Y-%m-%d")
+    ctx.amocrm.opener = FakeAmo(day)
+    call(public, "/api/logist/amocrm", "POST", {"domain": "demo-gaz", "token": TOKEN, "enabled": True}, ctx.admin)
+    call(public, "/api/logist/amo/sync", "POST", token=logist)
+    ctx.routing.save({"base_lat": 55.60, "base_lon": 36.80})
+    ctx.db.x("UPDATE vehicles SET tank_l=30000 WHERE plate='Т100АА26'")
+    # Датчик ППМ через Ставтрэк: в цистерне 10 % (бочка 45 000 л → 4 500 л)
+    stv = ctx.stavtrack
+    stv.ready = lambda: True
+    stv.lpg_readings = lambda plate, trailer="": [{"name": "Уровень ППМ", "value": 10, "unit": "%", "src": "прицеп"}]
+    for lid in (70000101, 70000102):        # 4 000 л и 2 000 л Иванову
+        assert call(public, "/api/logist/amo/assign", "POST", {"lead_id": lid, "driver_id": 1}, logist)[0] == 200
+    token = driver_token(public)
+
+    # API: «Еду», «На месте», фото пломбы
+    oid = call(public, "/api/app/me", token=token)[1]["orders"][0]["id"]
+    me = call(public, "/api/app/me?plate=" + urllib.parse.quote("Т100АА26") + "&trailer=" + urllib.parse.quote("АВ123477"), token=token)[1]
+    assert me["base"] == {"lat": 55.6, "lon": 36.8, "radius_m": 400}
+    assert me["tank_live"]["pct"] == 10.0 and me["tank_live"]["liters"] == 4500
+    sync = lambda op: call(public, "/api/app/sync", "POST", {"ops": [{"op_id": op.get("id", "x") + op["type"], **op}]}, token)[1]["results"][0]  # noqa: E731
+    assert sync({"type": "order_status", "order_id": oid, "stage": "go", "at": datetime.now().astimezone().isoformat()})["ok"]
+    assert not sync({"type": "order_status", "order_id": oid, "stage": "fly"})["ok"]
+    jpg = b"\xff\xd8\xff\xe0" + b"photo" * 40
+    bad = sync({"type": "unload", "id": "ph0", "plate": "Т100АА26", "liters": 10, "client_id": 1,
+                "seal_photo": "data:image/png;base64," + base64.b64encode(b"png").decode()})
+    assert not bad["ok"] and "JPEG" in bad["error"]
+    assert sync({"type": "unload", "id": "ph1", "plate": "Т100АА26", "liters": 100, "client_id": 1, "seal": "П-1",
+                 "seal_photo": "data:image/jpeg;base64," + base64.b64encode(jpg).decode()})["ok"]
+    code, raw = call(public, f"/api/logist/seal/ph1?t={logist}", raw=True)
+    assert code == 200 and raw == jpg
+    assert call(public, f"/api/logist/seal/ph1?t={token}")[0] == 401
+    rep = call(public, f"/api/logist/report?from={day}&to={day}", token=logist)[1]
+    assert [u["seal_photo"] for u in rep["unloads"] if u["id"] == "ph1"] == [True]
+    # «Сегодня», день водителя, поиск, события
+    t = call(public, "/api/logist/today", token=logist)[1]
+    assert (t["leads"]["total"], t["leads"]["free"], t["leads"]["go"], t["leads"]["assigned"]) == (3, 1, 1, 1)
+    assert [r["name"] for r in t["on_road"]] == ["Иванов Сергей"]
+    dd = call(public, f"/api/logist/driver-day?driver_id=1&day={day}", token=logist)[1]
+    assert [e["kind"] for e in dd["events"]] == ["go", "unload"] and dd["unloaded"] == 100
+    found = call(public, "/api/logist/search?q=" + urllib.parse.quote("9001112233"), token=logist)[1]["results"]
+    assert any(r["kind"] == "Заявка" and "Мария" in r["title"] for r in found)
+    assert any(r["kind"] == "Водитель" for r in call(public, "/api/logist/search?q=" + urllib.parse.quote("иванов"), token=logist)[1]["results"])
+    since = (datetime.now() - timedelta(minutes=5)).isoformat(timespec="seconds")
+    kinds = {e["kind"] for e in call(public, "/api/logist/live?since=" + since, token=logist)[1]["events"]}
+    assert {"go", "unload", "lead"} <= kinds
+    stv.lpg_readings = lambda plate, trailer="": [{"name": "Уровень ППМ", "value": 10, "unit": "%", "src": "прицеп"}]
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        errors = []
+        # ---- приложение водителя (телефон на базе: GPS в 100 м от весов)
+        phone = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, locale="ru-RU",
+                                    geolocation={"latitude": 55.6008, "longitude": 36.8}, permissions=["geolocation"])
+        page = phone.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("window.Android = { notify() {}, requestPush() {}, requestLocation() {} };")
+        page.goto(APP_HTML.as_uri())
+        page.fill("#server", public)
+        page.fill("#login", "ivanov")
+        page.fill("#password", PASSWORD)
+        page.click("#enter")
+        page.click("#change-vehicle")
+        page.click("button.pick:has-text('Т100АА26')")
+        page.click("button.pick:has-text('АВ123477')")
+        if page.locator("#vehicle-done").count():
+            page.click("#vehicle-done")
+        expect(page.locator("#at-base")).to_contain_text("Вы на базе")
+        expect(page.locator("#tank-pct")).to_contain_text("10 %")
+        expect(page.locator("#orders article.first")).to_contain_text("Следующий заказ")
+        expect(page.locator("#orders article.first .chip.go")).to_contain_text("в пути с")
+        expect(page.locator("#stage-here")).to_be_visible()
+        page.screenshot(path=SHOTS / "app2-main.png")
+        page.click("#stage-here")
+        expect(page.locator("#orders article.first .chip.here")).to_contain_text("на месте с")
+        # 4 500 л в цистерне меньше следующего заказа? Нет: 4 000 л. После выгрузки 100 л — тоже хватает.
+        expect(page.locator("#tank-warn")).to_have_count(0)
+        # Выгрузка: своя клавиатура, фото пломбы
+        page.locator("#orders article.first button.order-done").click()
+        expect(page.locator("#liters")).to_have_value("4000")
+        page.click("#minus-500")
+        expect(page.locator("#liters")).to_have_value("3500")
+        page.fill("#liters", "")
+        for k in ("3", "9", "8", "0"):
+            page.click(f".numpad .key:text-is('{k}')")
+        expect(page.locator("#liters")).to_have_value("3980")
+        page.click("#paid-yes")
+        page.fill("#seal", "ГП 7001")
+        shot = page.evaluate("""() => { const c = document.createElement('canvas'); c.width = 320; c.height = 200;
+            const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, 320, 200); g.fillStyle = '#fff'; g.font = '40px sans-serif';
+            g.fillText('ГП 7001', 60, 110); return c.toDataURL('image/jpeg', 0.9); }""")
+        photo = tmp_path / "plomba.jpg"
+        photo.write_bytes(base64.b64decode(shot.split(",", 1)[1]))
+        page.set_input_files("#seal-photo-file", str(photo))
+        expect(page.locator(".photo-preview img")).to_be_visible()
+        page.screenshot(path=SHOTS / "app2-unload.png", full_page=True)
+        page.click("#save-unload")
+        expect(page.locator(".toast")).to_contain_text("Выгрузка записана")
+        for _ in range(100):
+            row = ctx.db.q("SELECT seal_photo FROM unloads WHERE seal='ГП 7001'")
+            if row and row[0]["seal_photo"]:
+                break
+            time.sleep(0.05)
+        assert row[0]["seal_photo"].startswith("seals/")
+        # Итог смены и оформление
+        page.click("#tab-day")
+        expect(page.locator("#shift")).to_contain_text("всё отправлено")
+        page.click("#theme button[data-theme=dark]")
+        expect(page.locator("html")).to_have_class("theme-dark")
+        page.screenshot(path=SHOTS / "app2-day-dark.png", full_page=True)
+        page.click("#theme button[data-theme=sun]")
+        page.click("#tab-main")
+        page.screenshot(path=SHOTS / "app2-sun.png")
+        phone.close()
+
+        # ---- кабинет логиста
+        desk = browser.new_page(viewport={"width": 1440, "height": 900})
+        desk.on("pageerror", lambda e: errors.append(str(e)))
+        desk.goto(public + "/logist")
+        desk.fill("#l-login", "olga")
+        desk.fill("#l-pass", "parol-logista")
+        desk.click("#l-enter")
+        expect(desk.locator("main h1")).to_have_text("Сегодня")
+        expect(desk.locator("#today-free .v")).to_have_text("1")
+        expect(desk.locator("main")).to_contain_text("Никто не отметил «Еду к клиенту»")      # Иванов уже слил газ
+        desk.screenshot(path=SHOTS / "cab-today.png", full_page=True)
+        desk.click("nav [data-tab=dispatch]")
+        board = desk.locator("#board")
+        expect(board.locator(".dcol.free .dcard")).to_have_count(1)
+        # Перетащить свободную заявку (3 500 л) Петрову
+        desk.locator(".dcol.free .dcard").drag_to(desk.locator(".dcol[data-driver='2']"))
+        expect(desk.locator(".dcol[data-driver='2'] .dcard")).to_have_count(1)
+        expect(board.locator(".dcol.free .dcard")).to_have_count(0)
+        # Иванову: заявки 2 000 л, в цистерне по весам неизвестно → объём цистерны
+        expect(desk.locator(".dcol[data-driver='1'] .loadtxt")).to_contain_text("из")
+        desk.screenshot(path=SHOTS / "cab-dispatch.png", full_page=True)
+        desk.locator(".dcol[data-driver='1'] .dname button").click()
+        expect(desk.locator("#timeline li")).to_have_count(4)        # едет, на месте, две выгрузки
+        desk.screenshot(path=SHOTS / "cab-timeline.png")
+        desk.click("dialog button:has-text('Закрыть')")
+        # Уведомление о событии водителя без перезагрузки
+        desk.evaluate("pollLive()")
+        desk.wait_for_timeout(300)
+        assert sync({"type": "order_status", "order_id": ctx.db.q("SELECT id FROM orders WHERE driver_id=2")[0]["id"], "stage": "go"})["ok"] is False
+        other = driver_token(public, "petrov")
+        o2 = call(public, "/api/app/me", token=other)[1]["orders"][0]["id"]
+        call(public, "/api/app/sync", "POST", {"ops": [{"op_id": "g2", "type": "order_status", "order_id": o2, "stage": "go"}]}, other)
+        desk.evaluate("pollLive()")
+        expect(desk.locator("#toasts .toast-ev.go")).to_contain_text("Петров Пётр едет к клиенту")
+        # Поиск, тёмная тема, компактные таблицы
+        expect(desk.locator(".dcol[data-driver='2'] .dstate")).to_have_text("едет")      # доска обновилась сама
+        desk.fill("#search", "9001112233")
+        desk.press("#search", "Enter")
+        expect(desk.locator("#search-results")).to_contain_text("Мария")
+        desk.click("#opt-dark")
+        expect(desk.locator("html")).to_have_class("dark")
+        desk.click("nav [data-tab=dispatch]")
+        desk.screenshot(path=SHOTS / "cab-dispatch-dark.png")
+        desk.click("#opt-dark")
+        mobile = browser.new_page(viewport={"width": 390, "height": 844})
+        mobile.goto(public + "/logist")
+        mobile.fill("#l-login", "olga")
+        mobile.fill("#l-pass", "parol-logista")
+        mobile.click("#l-enter")
+        mobile.click("nav [data-tab=dispatch]")
+        expect(mobile.locator("#board")).to_be_visible()
+        assert mobile.evaluate("document.documentElement.scrollWidth") <= 390
+        mobile.screenshot(path=SHOTS / "cab-dispatch-phone.png")
+        browser.close()
+    assert errors == []

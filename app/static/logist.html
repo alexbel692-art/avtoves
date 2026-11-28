@@ -187,6 +187,72 @@ details.tableview summary { cursor:pointer; color:var(--muted); }
 .leaflet-popup-content { width:min(360px, 70vw) !important; max-height:60vh; overflow-y:auto; }
 .fleet .chips { font-size:13px; color:var(--ink); }
 #map iframe { width:100%; height:100%; border:0; }
+/* ---- поиск и вид в боковой панели */
+aside .search input { width:100%; background:#22303f; border-color:#2b3a4a; color:#fff; min-height:36px; }
+aside .search input::placeholder { color:#8697a8; }
+aside .view-opts { display:flex; gap:6px; padding:0 4px 8px !important; }
+aside .view-opts button { font-size:12px; min-height:30px; padding:2px 8px; border:1px solid #2b3a4a; border-radius:6px; }
+aside .view-opts button[aria-pressed="true"] { background:#2b3a4a; color:#fff; }
+/* ---- уведомления в углу */
+#toasts { position:fixed; right:16px; bottom:16px; z-index:60; display:flex; flex-direction:column; gap:8px; max-width:380px; }
+.toast-ev { background:#15202b; color:#fff; border-radius:10px; padding:10px 14px; font-size:14px; box-shadow:0 8px 24px rgba(21,32,43,.3); border-left:5px solid #2a78d6; animation:toastIn .25s ease-out; }
+.toast-ev.unload { border-left-color:#1baf7a; } .toast-ev.failed { border-left-color:#e5484d; } .toast-ev.lead { border-left-color:#f0a000; } .toast-ev.here { border-left-color:#1baf7a; }
+@keyframes toastIn { from { opacity:0; transform:translateY(8px); } }
+.stage { font-weight:700; } .stage.go { color:var(--accent); } .stage.here { color:var(--ok); }
+a.seal-photo { font-weight:600; }
+/* ---- «Сегодня» */
+.tile.strong { background:#16365f; color:#fff; border-color:#16365f; } .tile.strong .k, .tile.strong .s { color:#c8dbf5; }
+ul.road { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+ul.road li { display:flex; align-items:baseline; gap:6px; flex-wrap:wrap; }
+ul.road i { width:12px; height:12px; border-radius:50%; background:var(--drv); display:inline-block; }
+/* ---- диспетчерская */
+.board { display:flex; gap:12px; overflow-x:auto; padding-bottom:12px; align-items:flex-start; }
+.dcol { flex:0 0 260px; background:var(--paper); border:1px solid var(--line); border-radius:12px; border-top:5px solid var(--drv, #f0a000); display:flex; flex-direction:column; max-height:calc(100vh - 230px); }
+.dcol.over { outline:3px dashed var(--accent); outline-offset:-3px; }
+.dcol header { padding:10px 12px 8px; border-bottom:1px solid var(--line); }
+.dname { display:flex; align-items:center; gap:8px; } .dname b { flex:1; }
+.dname i { width:12px; height:12px; border-radius:50%; background:var(--drv); }
+.dname button { min-height:28px; padding:1px 8px; font-size:12px; }
+.dplate { font-size:12.5px; color:var(--muted); margin-top:2px; }
+.load { height:8px; background:#e3e8ee; border-radius:4px; overflow:hidden; margin-top:8px; }
+.load div { height:100%; background:var(--drv, var(--accent)); }
+.load.over div { background:var(--bad); }
+.loadtxt { font-size:12.5px; margin-top:4px; color:var(--muted); } .loadtxt.bad { color:var(--bad); font-weight:700; }
+.dlist { padding:10px; display:flex; flex-direction:column; gap:8px; overflow-y:auto; min-height:80px; }
+.dcard { background:color-mix(in srgb, var(--drv, #f0a000) 9%, var(--paper)); border:1px solid var(--line); border-radius:10px; padding:9px 10px; cursor:grab; font-size:14px; }
+.dcard.dragging { opacity:.4; } .dcard.locked { cursor:default; opacity:.75; } .dcard.failed { border-color:var(--bad); }
+.dtop { display:flex; justify-content:space-between; gap:6px; } .dl { font-weight:800; white-space:nowrap; }
+.dsub { font-size:12.5px; color:var(--muted); } .dsub.cond { color:var(--ink); }
+.dstate { font-size:12px; font-weight:700; margin-top:4px; color:var(--muted); }
+.dstate.go { color:var(--accent); } .dstate.here, .dstate.done { color:var(--ok); } .dstate.failed { color:var(--bad); }
+.dmove { width:100%; min-height:30px; font-size:12.5px; margin-top:6px; padding:2px 6px; }
+/* ---- день водителя */
+ol.timeline { list-style:none; margin:10px 0; padding:0 0 0 18px; border-left:3px solid var(--line); max-height:60vh; overflow:auto; }
+ol.timeline li { position:relative; padding:6px 0 10px 10px; }
+ol.timeline li::before { content:''; position:absolute; left:-27px; top:10px; width:13px; height:13px; border-radius:50%; background:var(--accent); border:3px solid var(--paper); }
+ol.timeline li.unload::before, ol.timeline li.here::before { background:var(--ok); } ol.timeline li.failed::before { background:var(--bad); } ol.timeline li.refuel::before { background:#f0a000; }
+ol.timeline time { display:inline-block; min-width:52px; font-weight:700; font-variant-numeric:tabular-nums; }
+.tl-l { margin-left:8px; font-weight:700; }
+/* ---- таблицы: шапка на месте при прокрутке */
+.scroll { max-height:calc(100vh - 160px); }
+.scroll thead th { position:sticky; top:0; z-index:1; }
+html.compact th, html.compact td { padding:5px 8px; font-size:13.5px; }
+html.compact main.page { padding:14px 16px 40px; }
+html.compact .tile { padding:9px 12px; } html.compact .tile .v { font-size:20px; }
+/* ---- тёмная тема */
+html.dark { --bg:#0f1418; --paper:#18212a; --ink:#e6ecf1; --muted:#98a6b3; --line:#2c3843; --accent:#5aa2f0; --accent-d:#4a8fdc; --bad:#ff7b72; --ok:#4cc38a; --grid:#2c3843; --series:#5aa2f0; }
+html.dark body { color-scheme:dark; }
+html.dark th, html.dark tbody tr:hover td { background:#1f2a35; }
+html.dark button, html.dark input, html.dark select { background:#1f2a35; color:var(--ink); border-color:#3a4855; }
+html.dark button.primary { background:var(--accent); color:#08111a; }
+html.dark aside nav button, html.dark aside .who button { background:none; border:0; color:var(--side-ink); }
+html.dark aside nav button[aria-current="page"] { background:var(--accent); color:#08111a; }
+html.dark aside .view-opts button { border:1px solid #2b3a4a; }
+html.dark aside .view-opts button[aria-pressed="true"] { background:#2b3a4a; color:#fff; }
+html.dark .toast-ev { background:#e6ecf1; color:#0f1418; }
+html.dark dialog { background:var(--paper); color:var(--ink); }
+html.dark .load { background:#2c3843; }
+html.dark #requests tr.drv td { background:color-mix(in srgb, var(--drv) 20%, var(--paper)); }
 @media (max-width:860px) {
   #view.app { grid-template-columns:1fr; }
   aside { position:static; height:auto; padding:10px; }
@@ -198,6 +264,10 @@ details.tableview summary { cursor:pointer; color:var(--muted); }
   .hero { grid-template-columns:1fr; }
   .hero-main .big { font-size:36px; }
   .map-wrap { grid-template-columns:1fr; } #map { height:60vh; } .fleet { max-height:none; }
+  aside .search { display:block; } aside .view-opts { display:none !important; }
+  .dcol { flex-basis:78vw; max-height:none; }
+  .scroll { max-height:none; }
+  #toasts { left:12px; right:12px; max-width:none; }
 }
 </style>
 </head>
@@ -211,7 +281,7 @@ const view = document.getElementById('view');
 const dlg = document.getElementById('dlg');
 let token = null;
 try { token = localStorage.getItem('av.logist'); } catch (e) {}
-let tab = 'home';
+let tab = 'today';
 let me = null;
 let refs = null;
 let invoiceView = 'pending';
@@ -314,18 +384,25 @@ async function render() {
         ['Подключения', [['amocrm', 'amoCRM'], ['stavtrack', 'Ставтрэк'], ['routing', 'Маршруты'], ['driverapp', 'Приложение водителя']]]]
       : manager
         ? [['', [['home', 'Сводка'], ['notices', badge], ['report', 'Выгрузки']]], ['Настройки', [['logists', 'Мой пароль']]]]
-        : [['', [['home', 'Сводка'], ['notices', badge], ['requests', 'Заявки amoCRM'], ['bases', 'Базы и остатки'], ['map', 'Карта'], ['orders', 'Заказы']]],
+        : [['', [['today', 'Сегодня'], ['dispatch', 'Диспетчерская'], ['requests', 'Заявки amoCRM'], ['notices', badge], ['bases', 'Базы и остатки'], ['map', 'Карта'], ['orders', 'Заказы'], ['home', 'Сводка']]],
           ['Учёт', [['report', 'Выгрузки'], ['refuels', 'Дозаправки газом'], ['legs', 'Сверка с весами'], ['weighings', 'Взвешивания']]],
           ['Настройки', [['logists', 'Мой пароль']]]];      // раздел «Клиенты» пока скрыт
     const tabs = groups.flatMap(([, items]) => items);
+    if (tab === 'search' && me.role === 'logist') tabs.push(['search', 'Поиск: ' + searchQ]);
     if (!tabs.some(([id]) => id === tab)) tab = tabs[0][0];
     const title = tabs.find(([id]) => id === tab)[1].replace(/ \(\d+\)$/, '');
+    startLive();
     const head = el('aside', null,
       el('div', { class: 'brand' }, 'АвтоВес', el('small', null, me.admin ? 'Администратор' : manager ? 'Кабинет менеджера' : 'Кабинет логиста')),
+      me.role === 'logist' ? el('form', { class: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q.length >= 2) { searchQ = q; tab = 'search'; render(); } } },
+        el('input', { name: 'q', id: 'search', type: 'search', placeholder: 'Поиск: клиент, телефон, машина', value: tab === 'search' ? searchQ : '', 'aria-label': 'Поиск' })) : null,
       el('nav', { 'aria-label': 'Разделы' }, groups.map(([name, items]) => [name ? el('div', { class: 'group' }, name) : null,
         items.map(([id, label]) => el('button', { 'data-tab': id, 'aria-current': tab === id ? 'page' : null, onclick: () => { tab = id; render(); } }, label))])),
-      el('div', { class: 'who' }, el('div', null, me.name || me.login), el('button', { id: 'logout', onclick: () => { setToken(null); dashMonth = null; render(); } }, 'Выйти (' + me.login + ')')));
-    const body = await ({ home: renderHome, notices: renderNotices, map: renderMap, orders: renderOrders, requests: renderRequests, bases: renderBases, refuels: renderRefuels, amocrm: renderAmo, report: renderReport, legs: renderLegs, weighings: renderWeighings, clients: renderClients, drivers: renderDrivers, logists: renderLogists, stavtrack: renderStavtrack, routing: renderRouting, driverapp: renderDriverApp })[tab]();
+      el('div', { class: 'who' }, el('div', { class: 'view-opts' },
+        el('button', { id: 'opt-dark', 'aria-pressed': uiOpt('dark') ? 'true' : 'false', onclick: () => toggleOpt('dark') }, 'Тёмная тема'),
+        el('button', { id: 'opt-compact', 'aria-pressed': uiOpt('compact') ? 'true' : 'false', onclick: () => toggleOpt('compact') }, 'Компактно')),
+        el('div', null, me.name || me.login), el('button', { id: 'logout', onclick: () => { setToken(null); dashMonth = null; stopLive(); render(); } }, 'Выйти (' + me.login + ')')));
+    const body = await ({ home: renderHome, notices: renderNotices, map: renderMap, orders: renderOrders, requests: renderRequests, bases: renderBases, today: renderToday, dispatch: renderDispatch, search: renderSearch, refuels: renderRefuels, amocrm: renderAmo, report: renderReport, legs: renderLegs, weighings: renderWeighings, clients: renderClients, drivers: renderDrivers, logists: renderLogists, stavtrack: renderStavtrack, routing: renderRouting, driverapp: renderDriverApp })[tab]();
     if (run !== renderCount) return;
     view.className = 'app';
     view.replaceChildren(head, el('main', { class: 'page' }, el('h1', null, title), body));
@@ -696,7 +773,7 @@ async function renderReport() {
       el('thead', null, el('tr', null, ['Время', 'Водитель', 'Машина', 'Клиент'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Литры'), ['Счёт или оплата', 'Пломба, талон'].map((t) => el('th', null, t)), el('th', { class: 'num', title: 'По датчику ППМ через Ставтрэк сразу после выгрузки' }, 'СУГ после, %'), ['Комментарий', ''].map((t) => el('th', null, t)))),
       el('tbody', null, rep.unloads.map((u) => el('tr', null, el('td', null, when(u.ts)), el('td', null, u.driver), el('td', null, u.plate + (u.trailer ? ' + ' + u.trailer : '')),
         el('td', null, u.client), el('td', { class: 'num' }, fmt(u.liters)),
-        el('td', null, { pending: 'счёт нужно выставить', done: 'счёт выставлен' }[u.invoice] || (u.paid === 'no' ? el('span', { class: 'bad' }, 'не оплачено') : (u.paid === 'yes' ? 'оплачено' : ''))), el('td', null, sealText(u)), el('td', { class: 'num', title: u.lpg_note || null }, u.lpg_pct !== null && u.lpg_pct !== undefined ? fmt(u.lpg_pct) + ' %' : (u.lpg_note ? el('small', null, '—') : '')), el('td', null, u.comment),
+        el('td', null, { pending: 'счёт нужно выставить', done: 'счёт выставлен' }[u.invoice] || (u.paid === 'no' ? el('span', { class: 'bad' }, 'не оплачено') : (u.paid === 'yes' ? 'оплачено' : ''))), el('td', null, sealText(u), u.seal_photo ? [sealText(u) ? ' · ' : '', sealLink(u.id)] : null), el('td', { class: 'num', title: u.lpg_note || null }, u.lpg_pct !== null && u.lpg_pct !== undefined ? fmt(u.lpg_pct) + ' %' : (u.lpg_note ? el('small', null, '—') : '')), el('td', null, u.comment),
         el('td', null, me.role === 'manager' ? null : el('div', { class: 'actions' }, el('button', { onclick: () => editUnload(u) }, 'Изменить'),
           el('button', { onclick: () => confirmBox(`Удалить выгрузку: ${u.driver}, ${u.client}, ${fmt(u.liters)} л?`, 'Удалить', () => api('/api/logist/unloads/' + u.id, 'DELETE')) }, 'Удалить'))))))))
       : el('p', { class: 'empty' }, 'За выбранный период выгрузок нет.')));
@@ -753,6 +830,163 @@ async function renderOrders() {
       : el('p', { class: 'empty' }, 'На эти дни заказов нет. Создайте заказ: водитель увидит адрес и объём в приложении.'));
 }
 
+// ----- оформление кабинета: тёмная тема и компактные таблицы (хранится в браузере)
+function uiOpt(name) { try { return localStorage.getItem('av.ui.' + name) === '1'; } catch (e) { return false; } }
+function toggleOpt(name) {
+  try { localStorage.setItem('av.ui.' + name, uiOpt(name) ? '0' : '1'); } catch (e) {}
+  applyUi(); render();
+}
+function applyUi() {
+  document.documentElement.classList.toggle('dark', uiOpt('dark'));
+  document.documentElement.classList.toggle('compact', uiOpt('compact'));
+}
+applyUi();
+let searchQ = '';
+const sealLink = (uid) => el('a', { href: '/api/logist/seal/' + encodeURIComponent(uid) + '?t=' + encodeURIComponent(token), target: '_blank', rel: 'noopener', class: 'seal-photo' }, 'фото пломбы');
+
+// ----- в реальном времени: события водителей и amoCRM без перезагрузки страницы
+let liveSince = null;
+let liveTimer = null;
+const liveSeen = new Set();
+const LIVE_TABS = ['today', 'dispatch', 'requests', 'bases', 'orders'];
+function startLive() {
+  if (liveTimer || !me || me.role !== 'logist') return;
+  liveTimer = setInterval(pollLive, 15000);
+}
+function stopLive() { clearInterval(liveTimer); liveTimer = null; liveSince = null; }
+async function pollLive() {
+  if (!token || !me || me.role !== 'logist') { stopLive(); return; }
+  let r;
+  try { r = await api('/api/logist/live' + (liveSince ? '?since=' + encodeURIComponent(liveSince) : '')); } catch (e) { return; }
+  const first = liveSince === null;
+  liveSince = r.now;
+  if (first) { r.events.forEach((ev) => liveSeen.add(ev.ts + ev.kind + ev.text)); return; }
+  // события «с той же секунды» приходят ещё раз — показываем каждое один раз
+  const fresh = r.events.filter((ev) => { const k = ev.ts + ev.kind + ev.text; if (liveSeen.has(k)) return false; liveSeen.add(k); return true; });
+  if (liveSeen.size > 500) liveSeen.clear();
+  if (!fresh.length) return;
+  fresh.slice(-4).forEach((ev, i) => setTimeout(() => notify(ev), i * 400));
+  if (LIVE_TABS.includes(tab) && !dlg.open) render();
+}
+function notify(ev) {
+  const box = document.getElementById('toasts') || document.body.appendChild(el('div', { id: 'toasts', 'aria-live': 'polite' }));
+  const t = el('div', { class: 'toast-ev ' + ev.kind }, ev.text);
+  box.append(t);
+  setTimeout(() => t.remove(), 9000);
+}
+
+// ----- «Сегодня»: всё главное на одном экране
+async function renderToday() {
+  const r = await api('/api/logist/today');
+  const L = r.leads;
+  const go = (t) => () => { tab = t; render(); };
+  const stat = (k, v, s, cls, onclick, id) => el(onclick ? 'button' : 'div', { class: 'tile' + (cls ? ' ' + cls : ''), onclick, id }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), s ? el('div', { class: 's' }, s) : null);
+  return el('div', null,
+    el('p', { class: 'note' }, 'Обновляется само: о новых заявках, выгрузках и отказах водителей сообщения появляются в углу экрана.'),
+    el('h2', null, 'Заявки на сегодня'),
+    el('div', { class: 'tiles', id: 'today-leads' },
+      stat('Всего заявок', fmt(L.total), fmt(r.liters.plan) + ' л по плану', null, go('dispatch')),
+      stat('Без водителя', fmt(L.free), L.free ? 'нужно распределить' : 'все распределены', L.free ? 'alert' : null, go('dispatch'), 'today-free'),
+      stat('Едут / на месте', `${fmt(L.go)} / ${fmt(L.here)}`, 'у водителей: ' + fmt(L.assigned + L.go + L.here)),
+      stat('Выполнено', fmt(L.done), fmt(r.liters.done) + ' л слито сегодня', null),
+      stat('Не получилось', fmt(L.failed), L.failed ? 'смотрите в заявках' : '', L.failed ? 'alert' : null, go('requests'))),
+    el('h2', null, 'Газ на базах'),
+    el('div', { class: 'tiles', id: 'today-bases' }, r.bases.bases.map((b) => stat(b.name, fmt(b.liters) + ' л', b.count_ts ? 'по замеру и движению' : 'нет замера', null, go('bases'))),
+      stat('Всего', fmt(r.bases.total) + ' л', 'обе базы', 'strong', go('bases'))),
+    el('div', { class: 'columns' },
+      el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, 'В пути сейчас'), el('button', { class: 'small', onclick: go('map') }, 'Карта')),
+        r.on_road.length ? el('ul', { class: 'road', id: 'today-road' }, r.on_road.map((x) => el('li', { style: '--drv:' + x.color },
+          el('i'), el('b', null, x.name), ' ', x.here_at ? 'на месте у ' : 'едет к ', x.client, el('small', null, ' · с ' + when(x.here_at || x.go_at).slice(11)))))
+          : el('p', { class: 'empty' }, 'Никто не отметил «Еду к клиенту».')),
+      el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, 'Требует внимания'), el('button', { class: 'small', onclick: go('notices') }, 'Уведомления')),
+        el('p', { class: r.notices ? 'bad' : 'good', id: 'today-notices' }, r.notices ? `Уведомлений: ${r.notices} (счета, неоплаты, расхождения, отказы)` : 'Всё в порядке'))));
+}
+
+// ----- диспетчерская: заявки дня по водителям, перетаскиванием
+let dispDay = today;
+async function renderDispatch() {
+  const r = await api('/api/logist/amo/leads?day=' + dispDay);
+  const goDay = (d) => { if (d) { dispDay = d; render(); } };
+  const assign = async (leadId, driverId) => {
+    try { await api('/api/logist/amo/assign', 'POST', { lead_id: leadId, driver_id: driverId }); }
+    catch (err) { confirmBox(err.message, 'Понятно', async () => {}); return; }
+    render();
+  };
+  const stageText = (l) => l.order_status === 'done' ? 'слил ' + fmt(l.fact) + ' л' : l.order_status === 'failed' ? 'не получилось' : l.here_at ? 'на месте' : l.go_at ? 'едет' : 'у водителя';
+  const card = (l) => {
+    const busy = l.order_status === 'new' || l.order_status === 'done';
+    const locked = l.order_status === 'done';
+    return el('div', { class: 'dcard' + (locked ? ' locked' : '') + (l.order_status === 'failed' ? ' failed' : ''), draggable: locked ? null : 'true', 'data-lead': l.lead_id,
+      ondragstart: (e) => { e.dataTransfer.setData('text/plain', String(l.lead_id)); e.currentTarget.classList.add('dragging'); },
+      ondragend: (e) => e.currentTarget.classList.remove('dragging') },
+      el('div', { class: 'dtop' }, el('b', null, l.district || l.client), el('span', { class: 'dl' }, l.liters ? fmt(l.liters) + ' л' : el('span', { class: 'bad' }, 'нет литров'))),
+      el('div', { class: 'dsub' }, l.client), l.conditions ? el('div', { class: 'dsub cond' }, l.conditions) : null,
+      busy || l.order_status === 'failed' ? el('div', { class: 'dstate ' + (l.order_status || '') + (l.here_at ? ' here' : l.go_at ? ' go' : '') }, stageText(l)) : null,
+      locked ? null : el('select', { class: 'dmove', 'aria-label': 'Передать заявку ' + l.client, onchange: (e) => assign(l.lead_id, e.target.value ? Number(e.target.value) : null) },
+        el('option', { value: '' }, busy ? 'Снять с водителя' : 'Назначить…'),
+        r.drivers.map((d) => el('option', { value: d.id, selected: busy && l.driver_id === d.id }, d.name))));
+  };
+  const column = (driver) => {
+    const mine = r.leads.filter((l) => driver ? ((l.order_status === 'new' || l.order_status === 'done' || l.order_status === 'failed') && l.driver_id === driver.id)
+      : !(l.order_status === 'new' || l.order_status === 'done'));
+    const planned = mine.filter((l) => l.order_status === 'new').reduce((a, l) => a + (l.liters || 0), 0);
+    const cap = driver ? (driver.left_l !== null && driver.left_l !== undefined ? driver.left_l : driver.tank_l) : null;
+    const over = driver && cap !== null && cap !== undefined && planned > cap;
+    return el('section', { class: 'dcol' + (driver ? '' : ' free'), style: driver ? '--drv:' + driver.color : null, 'data-driver': driver ? driver.id : '',
+      ondragover: (e) => { e.preventDefault(); e.currentTarget.classList.add('over'); },
+      ondragleave: (e) => e.currentTarget.classList.remove('over'),
+      ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('over'); const id = Number(e.dataTransfer.getData('text/plain')); if (id) assign(id, driver ? driver.id : null); } },
+      el('header', null,
+        driver ? el('div', { class: 'dname' }, el('i'), el('b', null, driver.name), el('button', { class: 'small', title: 'День водителя', onclick: () => showTimeline(driver, dispDay) }, 'День'))
+          : el('div', { class: 'dname' }, el('b', null, 'Без водителя')),
+        driver ? el('div', { class: 'dplate' }, (driver.plate || 'машина не выбрана') + (driver.trailer ? ' + ' + driver.trailer : '')) : el('div', { class: 'dplate' }, mine.length ? 'перетащите на водителя' : 'всё распределено'),
+        driver && cap !== null && cap !== undefined ? [el('div', { class: 'load' + (over ? ' over' : ''), role: 'img', 'aria-label': `Заявки ${fmt(planned)} л из ${fmt(cap)} л` },
+          el('div', { style: `width:${Math.min(100, cap > 0 ? planned / cap * 100 : 100)}%` })),
+          el('div', { class: 'loadtxt' + (over ? ' bad' : '') }, `${fmt(planned)} из ${fmt(cap)} л` + (driver.left_l !== null && driver.left_l !== undefined ? ' в цистерне' : ' объём цистерны') + (over ? ' — не хватит' : ''))]
+          : driver ? el('div', { class: 'loadtxt' }, fmt(planned) + ' л в заявках') : null),
+      el('div', { class: 'dlist' }, mine.length ? mine.map(card) : el('p', { class: 'empty' }, driver ? 'Нет заявок' : '')));
+  };
+  return el('div', null,
+    el('div', { class: 'controls' },
+      el('button', { 'aria-label': 'Предыдущий день', onclick: () => goDay(shiftDay(dispDay, -1)) }, '◀'),
+      el('label', null, 'Дата доставки', el('input', { type: 'date', value: dispDay, onchange: (e) => goDay(e.target.value) })),
+      el('button', { 'aria-label': 'Следующий день', onclick: () => goDay(shiftDay(dispDay, 1)) }, '▶'),
+      dispDay !== today ? el('button', { onclick: () => goDay(today) }, 'Сегодня') : null),
+    el('p', { class: 'note' }, 'Перетащите заявку на водителя — она сразу уйдёт ему в приложение. Полоска под водителем: сколько литров в его заявках и сколько газа у него в цистерне.'),
+    r.leads.length ? el('div', { class: 'board', id: 'board' }, column(null), r.drivers.map(column)) : el('p', { class: 'empty' }, 'На ' + ruDay(dispDay) + ' заявок нет.'));
+}
+
+// ----- день водителя по времени
+async function showTimeline(driver, day) {
+  let r;
+  try { r = await api(`/api/logist/driver-day?driver_id=${driver.id}&day=${day}`); } catch (err) { confirmBox(err.message, 'Понятно', async () => {}); return; }
+  dlg.className = 'wide';
+  dlg.replaceChildren(el('div', { class: 'timeline-box' },
+    el('h2', null, driver.name + ' · ' + ruDay(day)),
+    el('p', { class: 'note' }, `Слито ${fmt(r.unloaded)} л, долито ${fmt(r.refueled)} л`),
+    r.events.length ? el('ol', { class: 'timeline', id: 'timeline' }, r.events.map((e) => el('li', { class: e.kind },
+      el('time', null, when(e.ts).slice(11)), el('b', null, e.title), ' ', e.text, e.liters ? el('span', { class: 'tl-l' }, fmt(e.liters) + ' л') : null)))
+      : el('p', { class: 'empty' }, 'За этот день событий нет.'),
+    el('div', { class: 'row-end' }, el('button', { type: 'button', onclick: () => dlg.close() }, 'Закрыть'))));
+  dlg.showModal();
+}
+
+// ----- поиск по кабинету
+async function renderSearch() {
+  const r = await api('/api/logist/search?q=' + encodeURIComponent(searchQ));
+  const open = (x) => () => {
+    if (x.tab === 'requests') { reqDay = x.day; tab = 'requests'; render(); return; }
+    if (x.tab === 'timeline') { showTimeline({ id: x.driver_id, name: x.title }, today); return; }
+    if (x.tab === 'report' && x.client_id) { filter.client_id = String(x.client_id); filter.from = shiftDay(today, -30); filter.to = today; }
+    tab = x.tab; render();
+  };
+  return el('div', null,
+    r.results.length ? el('div', { class: 'scroll' }, el('table', { id: 'search-results' }, el('tbody', null, r.results.map((x) => el('tr', null,
+      el('td', null, el('small', null, x.kind)), el('td', null, el('b', null, x.title), x.sub ? el('div', null, el('small', null, x.sub)) : null),
+      el('td', null, el('button', { class: 'small', onclick: open(x) }, 'Открыть')))))))
+      : el('p', { class: 'empty' }, 'Ничего не нашлось по запросу «' + searchQ + '».'));
+}
+
 // ----- заявки из amoCRM -----
 const sealText = (u) => [u.seal ? 'пломба № ' + u.seal : '', u.warranty === 1 ? 'талон выдан' : (u.warranty === 0 ? 'без талона' : '')].filter(Boolean).join(', ');
 let reqDay = today;
@@ -776,9 +1010,9 @@ async function renderRequests() {
   };
   const active = (l) => l.order_status === 'new' || l.order_status === 'done';
   const state = (l) => ({
-    new: 'У водителя в приложении',
+    new: l.here_at ? el('span', { class: 'stage here' }, 'На месте с ' + when(l.here_at).slice(11)) : (l.go_at ? el('span', { class: 'stage go' }, 'Едет к клиенту с ' + when(l.go_at).slice(11)) : 'У водителя в приложении'),
     done: [el('span', { class: 'good' }, 'Выполнена: ' + fmt(l.fact) + ' л' + (l.paid === 'no' ? ', не оплачено' : (l.paid === 'yes' ? ', оплачено' : ''))),
-      sealText(l) ? el('div', { class: 'seal' }, sealText(l)) : null,
+      sealText(l) ? el('div', { class: 'seal' }, sealText(l), l.seal_photo ? [' · ', sealLink(l.unload_id)] : null) : (l.seal_photo ? el('div', { class: 'seal' }, sealLink(l.unload_id)) : null),
       l.lpg_pct !== null && l.lpg_pct !== undefined ? el('div', { class: 'seal' }, 'СУГ после выгрузки: ' + fmt(l.lpg_pct) + ' %') : null],
     failed: el('span', { class: 'bad' }, 'Не выполнена: ' + l.reason),
   })[l.order_status] || el('span', { class: 'bad' }, 'Водитель не назначен');

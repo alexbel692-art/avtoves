@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS amo_leads (
     address    TEXT NOT NULL DEFAULT '',
     updated    INTEGER NOT NULL DEFAULT 0, -- updated_at в amoCRM
     synced     TEXT NOT NULL,
+    first_seen TEXT,                       -- когда заявка впервые пришла (для уведомлений в кабинете)
     order_id   INTEGER
 );
 CREATE INDEX IF NOT EXISTS ix_amo_leads_day ON amo_leads(day);
@@ -215,6 +216,8 @@ class AmoCRM:
         self.opener = opener or urllib.request.urlopen
         with db.lock:
             db.conn.executescript(SCHEMA)
+            if "first_seen" not in {r[1] for r in db.conn.execute("PRAGMA table_info(amo_leads)")}:
+                db.conn.execute("ALTER TABLE amo_leads ADD COLUMN first_seen TEXT")
             db.conn.commit()
         self.lock = threading.Lock()          # одна синхронизация за раз
         self.on_lead = None                   # вызывается для каждой изменившейся заявки с заказом
@@ -507,8 +510,8 @@ class AmoCRM:
                 except Exception:  # noqa: BLE001 — ошибка одной заявки не должна останавливать обмен
                     log.exception("Не удалось обновить заказ по сделке %s", lead["id"])
         else:
-            self.db.x(f"INSERT INTO amo_leads(lead_id, {', '.join(LEAD_COLS)}, synced) VALUES(?{', ?' * len(LEAD_COLS)}, ?)",
-                      (lead["id"], *row.values(), now))
+            self.db.x(f"INSERT INTO amo_leads(lead_id, {', '.join(LEAD_COLS)}, synced, first_seen) "
+                      f"VALUES(?{', ?' * len(LEAD_COLS)}, ?, ?)", (lead["id"], *row.values(), now, now))
         return True
 
     # ---- обмен по расписанию

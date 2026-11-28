@@ -461,6 +461,9 @@ def test_driver_app_and_logist_cabinet_in_browser(env):
         desk.fill("#l-login", "olga")
         desk.fill("#l-pass", "parol-logista")
         desk.click("#l-enter")
+        # Логист начинает с экрана «Сегодня»; сводка — отдельный раздел
+        expect(desk.locator("main h1")).to_have_text("Сегодня")
+        desk.click("nav [data-tab=home]")
         # Сводка: показатели и диаграммы
         expect(desk.locator("main h1")).to_have_text("Сводка")
         expect(desk.locator("#tiles")).to_contain_text("Ждут счёта")
@@ -958,7 +961,7 @@ def test_map_in_browser(env):
         page.fill("#l-login", "olga")
         page.fill("#l-pass", "parol-logista")
         page.click("#l-enter")
-        expect(page.locator("main h1")).to_have_text("Сводка")
+        expect(page.locator("main h1")).to_have_text("Сегодня")
 
         # Яндекс Карты вместо OpenStreetMap: ключ задан — карта рисуется через их программу
         res = call(public, "/api/logist/routing", "POST", {"map_provider": "yandex", "map_key": "map-key", "mode": "truck", "has_trailer": True}, ctx.admin)[1]
@@ -1235,6 +1238,7 @@ def test_dashboard_by_days_and_months(env):
         page.fill("#l-login", "olga")
         page.fill("#l-pass", "parol-logista")
         page.click("#l-enter")
+        page.click("nav [data-tab=home]")
         expect(page.locator("#m-title")).to_contain_text(str(now.year))
         expect(page.locator("#m-next")).to_be_disabled()
         # Клик по месяцу на годовой диаграмме открывает его

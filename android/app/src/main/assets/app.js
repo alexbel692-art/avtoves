@@ -69,6 +69,7 @@ const ICONS = {
   scale: 'M4 19h16M6.5 19 8 12h8l1.5 7M12 12V6M8.5 6h7',
   day: 'M5 5h14v15H5zM5 9h14M9 3v4M15 3v4M8.5 13h3M8.5 16.5h6',
   route: 'M4 11 20 4l-7 16-2-7z',
+  camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   fuel: 'M4 20V5a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 5v15M3 20h12M6.5 8h5M14 9h2.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0V8l-3-3',
   phone: 'M6.6 3.5h3l1.5 4-2 1.3a11 11 0 0 0 6.1 6.1l1.3-2 4 1.5v3A2.1 2.1 0 0 1 18.2 20 15.6 15.6 0 0 1 4 5.8a2.1 2.1 0 0 1 2.6-2.3z',
   back: 'M15 5l-7 7 7 7',
@@ -142,7 +143,7 @@ const me = () => data.me || { plates: [], trailers: [], kinds: {}, tanks: {}, cl
 // Мост в Android: системные уведомления и адрес устройства для уведомлений через Google
 const native = window.Android || null;
 function activeOrders() {
-  const closed = new Set(data.queue.filter((op) => op.order_id).map((op) => op.order_id));
+  const closed = new Set(data.queue.filter((op) => op.order_id && (op.type === 'unload' || op.type === 'order_fail')).map((op) => op.order_id));
   return (me().orders || []).filter((o) => !closed.has(o.id));
 }
 function announceOrders() {
@@ -214,7 +215,15 @@ async function sync(quiet) {
   if (!session || syncing) return;
   syncing = true;
   try {
-    const sent = data.queue.slice(0, 200);
+    // записи с фото пломбы тяжёлые: в одном запросе не больше ~700 КБ (ограничение сервера — 1 МБ)
+    const sent = [];
+    let size = 0;
+    for (const op of data.queue.slice(0, 200)) {
+      const n = JSON.stringify(op).length;
+      if (sent.length && size + n > 700000) break;
+      sent.push(op);
+      size += n;
+    }
     if (sent.length) {
       const { results } = await authed('/api/app/sync', { method: 'POST', body: { ops: sent } });
       const done = new Set();
@@ -229,7 +238,7 @@ async function sync(quiet) {
         } else if (op && op.type === 'delete' && data.me) {
           data.me.unloads = data.me.unloads.filter((u) => u.id !== op.unload_id);
         }
-        if (result.ok && op && op.order_id && data.me) {
+        if (result.ok && op && op.order_id && data.me && (op.type === 'unload' || op.type === 'order_fail')) {
           data.me.orders = (data.me.orders || []).filter((o) => o.id !== op.order_id);
         }
       }
@@ -237,7 +246,7 @@ async function sync(quiet) {
       saveData();
     }
     const first = !data.me;
-    data.me = await authed('/api/app/me');
+    data.me = await authed('/api/app/me' + (data.plate ? '?plate=' + encodeURIComponent(data.plate) + (data.trailer ? '&trailer=' + encodeURIComponent(data.trailer) : '') : ''));
     if (first) data.seenOrders = (data.me.orders || []).map((o) => o.id);
     else announceOrders();
     if (!data.picked) {
@@ -367,7 +376,47 @@ function dayTotals(day) {
   return { list, total };
 }
 
+// ---- цистерна: по весам и по датчику ППМ (Ставтрэк); предупреждение, если газа не хватит на следующий заказ
+function tankCard(left, tank, orders) {
+  const live = me().tank_live;
+  if (left === null && !live) return null;
+  const now = left !== null ? Math.max(left, 0) : live.liters;
+  const cap = tank || (live && live.tank_l) || null;
+  const pct = live ? live.pct : (cap && now !== null ? Math.round(Math.max(0, Math.min(1, now / cap)) * 100) : null);
+  const next = orders[0];
+  const short = next && now !== null && now !== undefined && next.liters > now;
+  return el('section', { class: 'tank' + (short ? ' low' : ''), id: 'left' },
+    el('div', { class: 'k' }, left !== null ? 'В цистерне по весам' : 'В цистерне по датчику'),
+    el('div', { class: 'v' }, now !== null && now !== undefined ? fmt(now) : '—', el('small', null, 'л')),
+    pct !== null ? [el('div', { class: 'gauge', role: 'img', 'aria-label': `Заполнено на ${pct} %` }, el('div', { style: `width:${Math.max(0, Math.min(100, pct))}%` })),
+      el('div', { class: 's' }, el('span', { id: 'tank-pct' }, (live ? 'датчик ППМ: ' : '') + fmt(pct) + ' %'), cap ? el('span', null, 'объём ' + fmt(cap) + ' л') : null)] : null,
+    short ? el('div', { class: 'warn', id: 'tank-warn' }, `На следующий заказ (${fmt(next.liters)} л) газа может не хватить`) : null);
+}
+
+// ---- база рядом по GPS: приложение само предлагает взвеситься
+let atBase = false;
+let geoWatch = null;
+function distanceM(a, b) {
+  const r = 6371000, k = Math.PI / 180;
+  const dLat = (b.lat - a.lat) * k, dLon = (b.lon - a.lon) * k;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * k) * Math.cos(b.lat * k) * Math.sin(dLon / 2) ** 2;
+  return 2 * r * Math.asin(Math.sqrt(h));
+}
+function watchBase() {
+  const base = me().base;
+  if (!base || geoWatch !== null || !navigator.geolocation || document.hidden) return;
+  try { if (native && native.requestLocation) native.requestLocation(); } catch (e) { /* нет моста */ }
+  geoWatch = navigator.geolocation.watchPosition((p) => {
+    const near = distanceM({ lat: p.coords.latitude, lon: p.coords.longitude }, base) <= (base.radius_m || 400);
+    if (near !== atBase) { atBase = near; if (screen === 'main') render(); }
+  }, () => { /* нет доступа к местоположению — просто без подсказки */ }, { enableHighAccuracy: false, maximumAge: 60000, timeout: 30000 });
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && geoWatch !== null) { navigator.geolocation.clearWatch(geoWatch); geoWatch = null; }
+});
+
 function renderMain() {
+  watchBase();
   const left = leftInTank();
   const tank = tankOf();
   const orders = activeOrders();
@@ -379,12 +428,9 @@ function renderMain() {
         el('b', null, 'Сервер не принял записи:'),
         data.rejected.map((r) => el('p', null, describeOp(r.op) + ': ' + r.error)),
         el('button', { class: 'small', onclick: () => { data.rejected = []; saveData(); render(); } }, 'Понятно')) : null,
-      left !== null ? el('section', { class: 'tank', id: 'left' },
-        el('div', { class: 'k' }, 'В цистерне по весам'),
-        el('div', { class: 'v' }, fmt(Math.max(left, 0)), el('small', null, 'л')),
-        tank ? [el('div', { class: 'gauge', role: 'img', 'aria-label': `Заполнено на ${Math.round(Math.max(0, Math.min(1, left / tank)) * 100)} %` },
-          el('div', { style: `width:${Math.max(0, Math.min(100, left / tank * 100))}%` })),
-          el('div', { class: 's' }, el('span', null, Math.round(Math.max(0, Math.min(1, left / tank)) * 100) + ' %'), el('span', null, 'объём ' + fmt(tank) + ' л'))] : null) : null,
+      atBase ? el('button', { class: 'base-banner', id: 'at-base', onclick: () => { if (vehicleReady()) { weighResult = null; screen = 'weigh'; render(); } } },
+        icon('scale'), el('span', null, el('b', null, 'Вы на базе'), 'Нажмите, чтобы взвеситься')) : null,
+      tankCard(left, tank, orders),
       el('button', { class: 'daystrip', onclick: () => { selectedDate = localDate(); screen = 'day'; render(); } },
         el('span', null, 'Слито сегодня', el('small', null, 'выгрузок: ' + today.list.length + (refuelsFor(localDate()).total ? ' · долито газа ' + fmt(refuelsFor(localDate()).total) + ' л' : ''))), el('b', null, el('span', { id: 'total' }, fmt(today.total)), ' л')),
       orderList()),
@@ -421,11 +467,50 @@ function renderDay() {
         refuelsFor(selectedDate).list.map((r) => el('article', { class: 'trip' + (r.pending ? ' pending' : '') },
           el('div', { class: 'top2' }, el('span', null, r.station), el('b', null, fmt(r.liters) + ' л')),
           el('div', { class: 'meta' }, r.plate + ' · ' + new Date(r.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + (r.comment ? '. ' + r.comment : '') + (r.pending ? '. Ждёт связи' : ''))))] : null,
+      shiftCard(selectedDate),
+      el('h2', null, 'Оформление'), themePicker(),
       el('h2', null, 'Учётная запись'),
       el('button', { class: 'quiet', id: 'logout', onclick: logout }, 'Выйти из приложения')),
     tabs('day'));
 }
 
+function stageOf(o) {
+  const local = (data.stages || {})[o.id] || {};
+  return { go_at: o.go_at || local.go_at || null, here_at: o.here_at || local.here_at || null };
+}
+function setStage(o, stage) {
+  const at = new Date().toISOString();
+  data.stages = data.stages || {};
+  data.stages[o.id] = Object.assign({}, data.stages[o.id], { [stage + '_at']: at });
+  enqueue({ type: 'order_status', order_id: o.id, stage, at, label: o.client });
+  toast(stage === 'go' ? 'Логист видит: вы едете к клиенту' : 'Логист видит: вы на месте');
+  render();
+  sync();
+}
+function hhmm(iso) {
+  return iso ? new Date(iso).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '';
+}
+function orderCard(o, i, today) {
+  const st = stageOf(o);
+  const first = i === 0;
+  const stageBtn = !st.go_at ? el('button', { class: 'stage', id: first ? 'stage-go' : null, onclick: () => setStage(o, 'go') }, icon('route'), 'Еду к клиенту')
+    : (!st.here_at ? el('button', { class: 'stage', id: first ? 'stage-here' : null, onclick: () => setStage(o, 'here') }, icon('check'), 'Я на месте') : null);
+  return el('article', { class: 'order' + (first ? ' first' : '') },
+    el('div', { class: 'num' }, first ? 'Следующий заказ' : (i + 1) + '-й по маршруту',
+      st.here_at ? el('span', { class: 'chip here' }, 'на месте с ' + hhmm(st.here_at)) : (st.go_at ? el('span', { class: 'chip go' }, 'в пути с ' + hhmm(st.go_at)) : null)),
+    el('div', { class: 'head' }, el('span', { class: 'client' }, o.client), el('span', { class: 'lit' }, fmt(o.liters) + ' л')),
+    o.address ? el('div', { class: 'addr' }, o.address) : null,
+    (o.day !== today || orderNote(o)) ? el('div', { class: 'meta' }, (o.day !== today ? 'На ' + o.day.split('-').reverse().join('.') + '. ' : '') + orderNote(o)) : null,
+    o.phone ? el('div', { class: 'phone-text' }, o.phone) : null,
+    o.private ? el('div', { class: 'pay' }, 'Частное лицо: возьмите оплату') : null,
+    (phonesOf(o).length || canRoute(o)) ? el('div', { class: 'acts go' },
+      phonesOf(o).length ? el('button', { class: 'call', onclick: () => callClient(o) }, icon('phone'), 'Позвонить') : null,
+      canRoute(o) ? el('button', { class: 'nav', onclick: () => chooseNavigator([o]) }, icon('route'), 'Маршрут') : null) : null,
+    first && stageBtn ? el('div', { class: 'acts one' }, stageBtn) : null,
+    el('div', { class: 'acts' },
+      el('button', { class: 'quiet fail', onclick: () => failOrder(o) }, 'Не получилось'),
+      el('button', { class: 'main order-done', onclick: () => { if (vehicleReady()) { orderForUnload = o; screen = 'unload'; render(); } } }, icon('check'), 'Слил газ')));
+}
 function orderList() {
   const orders = activeOrders();
   if (!orders.length) {
@@ -433,21 +518,17 @@ function orderList() {
   }
   const today = localDate();
   const onMap = orders.filter((o) => o.lat !== null && o.lat !== undefined);
-  return el('section', { id: 'orders' }, el('h2', null, 'Заказы: ' + orders.length),
+  const rest = orders.slice(1);
+  return el('section', { id: 'orders' },
+    orderCard(orders[0], 0, today),
     onMap.length > 1 ? el('button', { class: 'nav', id: 'route-all', onclick: () => chooseNavigator(onMap) }, icon('route'), `Весь маршрут (${onMap.length} точ.)`) : null,
-    orders.map((o, i) => el('article', { class: 'order' + (i === 0 ? ' first' : '') },
-      el('div', { class: 'num' }, i === 0 ? 'Следующий' : (i + 1) + '-й по маршруту'),
-      el('div', { class: 'head' }, el('span', { class: 'client' }, o.client), el('span', { class: 'lit' }, fmt(o.liters) + ' л')),
-      o.address ? el('div', { class: 'addr' }, o.address) : null,
-      (o.day !== today || orderNote(o)) ? el('div', { class: 'meta' }, (o.day !== today ? 'На ' + o.day.split('-').reverse().join('.') + '. ' : '') + orderNote(o)) : null,
-      o.phone ? el('div', { class: 'phone-text' }, o.phone) : null,
-      o.private ? el('div', { class: 'pay' }, 'Частное лицо: возьмите оплату') : null,
-      (phonesOf(o).length || canRoute(o)) ? el('div', { class: 'acts go' },
-        phonesOf(o).length ? el('button', { class: 'call', onclick: () => callClient(o) }, icon('phone'), 'Позвонить') : null,
-        canRoute(o) ? el('button', { class: 'nav', onclick: () => chooseNavigator([o]) }, icon('route'), 'Маршрут') : null) : null,
-      el('div', { class: 'acts' },
-        el('button', { class: 'quiet fail', onclick: () => failOrder(o) }, 'Не получилось'),
-        el('button', { class: 'main order-done', onclick: () => { if (vehicleReady()) { orderForUnload = o; screen = 'unload'; render(); } } }, icon('check'), 'Слил газ')))));
+    rest.length ? el('details', { class: 'more', id: 'more-orders', open: data.moreOpen ? true : null, ontoggle: (e) => { data.moreOpen = e.target.open; saveData(); } },
+      el('summary', null, 'Дальше: ' + rest.length + ' ' + plural(rest.length, 'заказ', 'заказа', 'заказов') + ', ' + fmt(rest.reduce((a, o) => a + o.liters, 0)) + ' л'),
+      rest.map((o, i) => orderCard(o, i + 1, today))) : null);
+}
+function plural(n, one, few, many) {
+  const m10 = n % 10, m100 = n % 100;
+  return m10 === 1 && m100 !== 11 ? one : (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many);
 }
 // Телефон заявки из amoCRM показывается кнопкой звонка; в примечании он только для старых версий приложения
 function orderNote(o) {
@@ -541,7 +622,7 @@ function renderRefuelForm() {
   const station = el('select', { id: 'station' }, el('option', { value: '' }, 'Где дозаправились'),
     stations.map((st) => el('option', { value: st.id }, st.name + (st.address ? ' — ' + st.address : ''))));
   if (stations.length === 1) station.value = String(stations[0].id);
-  const liters = el('input', { id: 'refuel-liters', inputmode: 'decimal', autocomplete: 'off' });
+  const liters = el('input', { id: 'refuel-liters', inputmode: 'none', autocomplete: 'off', class: 'big-num' });
   const comment = el('input', { id: 'refuel-comment', maxlength: 200 });
   const form = el('form', {
     id: 'refuel-form',
@@ -563,7 +644,7 @@ function renderRefuelForm() {
   },
   el('div', { class: 'target' }, el('b', null, 'Газ в цистерну'), el('div', null, data.plate + (data.trailer ? ' + ' + data.trailer : ''))),
   stations.length ? [el('label', { for: 'station' }, 'Точка заправки'), station] : el('p', { class: 'empty' }, 'Логист ещё не добавил точки заправки газом.'),
-  el('label', { for: 'refuel-liters' }, 'Сколько газа долили в цистерну, литров'), liters,
+  el('label', { for: 'refuel-liters' }, 'Сколько газа долили в цистерну, литров'), liters, numberPad(liters, []),
   el('label', { for: 'refuel-comment' }, 'Комментарий, если нужен'), comment,
   error);
   show(
@@ -588,6 +669,7 @@ function describeOp(op) {
   if (!op) return 'Запись';
   if (op.type === 'unload') return `Выгрузка ${op.client_label}, ${fmt(op.liters)} л`;
   if (op.type === 'order_fail') return `Отказ от заказа ${op.label}`;
+  if (op.type === 'order_status') return `${op.stage === 'go' ? 'Еду к клиенту' : 'На месте'}: ${op.label}`;
   if (op.type === 'refuel') return `Дозаправка газом ${op.station_label}, ${fmt(op.liters)} л`;
   return `Удаление выгрузки ${op.label}`;
 }
@@ -612,6 +694,7 @@ function renderVehicle() {
     data.picked = true;
     saveData();
     render();
+    sync(true);          // остаток и датчик цистерны — уже для выбранной машины
   };
   const list = (kind, items) => items.map((p) => el('button', {
     class: 'pick' + (data[kind] === p ? ' on' : ''), onclick: () => choose(kind, p),
@@ -696,6 +779,54 @@ function renderWeigh() {
 }
 
 // ----- выгрузка -----
+// ---- своя цифровая клавиатура: крупные кнопки, без системной клавиатуры
+function numberPad(input, quick) {
+  const put = (fn) => { input.value = fn(input.value); input.dispatchEvent(new Event('input')); };
+  const key = (label, fn, cls) => el('button', { type: 'button', class: 'key' + (cls ? ' ' + cls : ''), 'aria-label': label === '⌫' ? 'Стереть' : null, onclick: () => put(fn) }, label);
+  const digit = (d) => key(d, (v) => (v === '0' ? d : v + d));
+  const num = (v) => Number(String(v).replace(',', '.')) || 0;
+  const step = (n) => (v) => String(Math.max(0, Math.round((num(v) + n) * 100) / 100)).replace('.', ',');
+  return el('div', { class: 'numpad' },
+    quick && quick.length ? el('div', { class: 'chips quick' }, quick.map(([text, value, id]) => el('button', { type: 'button', id, onclick: () => put(() => String(value).replace('.', ',')) }, text))) : null,
+    el('div', { class: 'chips steps' }, el('button', { type: 'button', id: 'minus-500', onclick: () => put(step(-500)) }, '−500'), el('button', { type: 'button', id: 'plus-500', onclick: () => put(step(500)) }, '+500'),
+      el('button', { type: 'button', onclick: () => put(step(-100)) }, '−100'), el('button', { type: 'button', onclick: () => put(step(100)) }, '+100')),
+    el('div', { class: 'keys' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(digit),
+      key(',', (v) => (v.includes(',') || v.includes('.') ? v : (v || '0') + ',')), digit('0'), key('⌫', (v) => v.slice(0, -1), 'erase')));
+}
+// ---- фото пломбы: сжимаем на телефоне до 1280 px, JPEG — уходит вместе с выгрузкой
+function photoField(onChange) {
+  let current = '';
+  const preview = el('div', { class: 'photo-preview', hidden: true });
+  const file = el('input', { type: 'file', id: 'seal-photo-file', accept: 'image/*', capture: 'environment', hidden: true,
+    onchange: async () => {
+      const f = file.files && file.files[0];
+      if (!f) return;
+      try { current = await shrinkPhoto(f); } catch (e) { toast('Не удалось открыть фото'); return; }
+      onChange(current);
+      preview.hidden = false;
+      preview.replaceChildren(el('img', { src: current, alt: 'Фото пломбы' }),
+        el('button', { type: 'button', class: 'small quiet', id: 'seal-photo-remove', onclick: () => { current = ''; onChange(''); preview.hidden = true; file.value = ''; } }, 'Убрать фото'));
+    } });
+  return el('div', { class: 'photo-field' }, file,
+    el('button', { type: 'button', id: 'seal-photo', onclick: () => file.click() }, icon('camera'), 'Сфотографировать пломбу'), preview);
+}
+function shrinkPhoto(fileObj) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(fileObj);
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1280 / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * k); canvas.height = Math.round(img.height * k);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', 0.72));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('photo')); };
+    img.src = url;
+  });
+}
+
 function renderUnloadForm() {
   const NEW = '__new';
   const m = me();
@@ -722,7 +853,8 @@ function renderUnloadForm() {
   clients.map((c) => el('option', { value: c.id }, c.name)),
   el('option', { value: NEW }, 'Другой клиент'));
   const order = orderForUnload;
-  const amount = el('input', { id: 'liters', inputmode: 'decimal', autocomplete: 'off', value: order ? String(order.liters) : '' });
+  const amount = el('input', { id: 'liters', inputmode: 'none', autocomplete: 'off', class: 'big-num', value: order ? String(order.liters) : '' });
+  let sealPhoto = '';
   const comment = el('input', { id: 'comment', maxlength: 200 });
   // Пломба на ёмкости клиента и гарантийный талон — видит логист в отчёте и в заявке
   const seal = el('input', { id: 'seal', maxlength: 40, autocomplete: 'off', autocapitalize: 'characters' });
@@ -750,7 +882,7 @@ function renderUnloadForm() {
     const op = {
       type: 'unload', id: uuid(), plate: data.plate, trailer: data.trailer, liters: litersValue,
       at: now.toISOString(), day: localDate(now), comment: comment.value.trim(), client_label: label,
-      seal: seal.value.trim(), warranty: warranty.checked,
+      seal: seal.value.trim(), warranty: warranty.checked, seal_photo: sealPhoto || undefined,
     };
     if (clientId) op.client_id = clientId; else op.client_name = label;
     if (order) op.order_id = order.id;
@@ -799,11 +931,11 @@ function renderUnloadForm() {
   order ? el('div', { class: 'target' }, el('b', null, order.client), order.address ? el('div', null, order.address) : null, el('div', { class: 'lit' }, 'По заказу: ' + fmt(order.liters) + ' л'))
     : [el('label', { for: 'client' }, 'Кому слили'), select, newWrap],
   el('label', { for: 'liters' }, 'Сколько слили, литров'), amount,
-  el('div', { class: 'chips' },
-    order ? el('button', { type: 'button', onclick: () => { amount.value = String(order.liters); } }, 'Как в заказе: ' + fmt(order.liters) + ' л') : null,
-    left !== null && left > 0 ? el('button', { type: 'button', id: 'all-left', onclick: () => { amount.value = String(left); } }, 'Весь остаток: ' + fmt(left) + ' л') : null),
+  numberPad(amount, [order ? ['Как в заказе: ' + fmt(order.liters) + ' л', order.liters, 'as-order'] : null,
+    left !== null && left > 0 ? ['Весь остаток: ' + fmt(left) + ' л', left, 'all-left'] : null].filter(Boolean)),
   payWrap,
   el('label', { for: 'seal' }, 'Номер пломбы'), seal,
+  photoField((v) => { sealPhoto = v; }),
   el('label', { class: 'check-row', for: 'warranty' }, warranty, el('span', null, 'Гарантийный талон выдан')),
   el('label', { for: 'comment' }, 'Комментарий, если нужен'), comment,
   error);
@@ -812,6 +944,34 @@ function renderUnloadForm() {
     topBar(() => { screen = 'main'; render(); }),
     page('solo', el('h1', null, order ? 'Выгрузка по заказу' : 'Новая выгрузка'), form),
     dock(true, el('button', { class: 'main', type: 'submit', form: 'unload-form', id: 'save-unload' }, icon('check'), 'Записать выгрузку')));
+}
+
+// ----- оформление: светлое, тёмное, для яркого солнца (выбор хранится в телефоне)
+function applyTheme() {
+  const t = load('av.theme', 'auto');
+  const dark = t === 'dark' || (t === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.classList.toggle('theme-dark', dark);
+  document.documentElement.classList.toggle('theme-sun', t === 'sun');
+}
+applyTheme();
+if (window.matchMedia) window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
+function themePicker() {
+  const t = load('av.theme', 'auto');
+  return el('div', { class: 'seg', id: 'theme', role: 'group', 'aria-label': 'Оформление' },
+    [['auto', 'Как в телефоне'], ['light', 'Светлое'], ['dark', 'Тёмное'], ['sun', 'Для солнца']].map(([v, text]) =>
+      el('button', { type: 'button', 'aria-pressed': t === v ? 'true' : 'false', 'data-theme': v, onclick: () => { save('av.theme', v); applyTheme(); render(); } }, text)));
+}
+// ----- итог смены: рейсы, слито, долито, что не отправлено
+function shiftCard(day) {
+  const ws = (me().weighings || []).filter((w) => localDate(new Date(w.ts)) === day);
+  const u = dayTotals(day), r = refuelsFor(day);
+  const unsent = data.queue.length;
+  return el('section', { class: 'shift', id: 'shift' }, el('h2', null, day === localDate() ? 'Итог смены' : 'Итог дня'),
+    el('div', { class: 'shift-grid' },
+      el('div', null, el('b', null, String(ws.filter((w) => w.kind === 'departure').length)), el('span', null, 'выездов с базы')),
+      el('div', null, el('b', null, fmt(u.total)), el('span', null, 'л слито, выгрузок: ' + u.list.length)),
+      el('div', null, el('b', null, fmt(r.total)), el('span', null, 'л газа долито')),
+      el('div', { class: unsent ? 'bad' : '' }, el('b', null, String(unsent)), el('span', null, unsent ? 'не отправлено — нужна связь' : 'всё отправлено'))));
 }
 
 // ----- запуск -----

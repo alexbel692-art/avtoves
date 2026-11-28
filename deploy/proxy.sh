@@ -58,7 +58,7 @@ cat > /etc/nginx/sites-available/avtoves <<EOF
 server {
     listen 80;
     server_name $DOMAIN;
-    client_max_body_size 1m;
+    client_max_body_size 8m;   # фото пломбы с телефона водителя
     limit_req zone=avtoves_all burst=60 nodelay;
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy strict-origin-when-cross-origin always;
