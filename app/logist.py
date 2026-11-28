@@ -29,6 +29,7 @@ from . import __version__
 from . import settings as st
 from .plates import normalize as norm_plate
 from .routing import PRECISE, RouteError, Routing, best_order
+from . import bases as gas_bases
 from .amocrm import ROLES as AMO_ROLES, AmoCRM, AmoError, clean_domain
 from .stavtrack import Stavtrack, StError, lpg_pct
 from .weighing import DriverError
@@ -432,6 +433,7 @@ def legs(db, density: float, tol_pct: float, tol_l: float, date_from: str | None
 def build_routes(ctx, public: bool) -> list[Route]:
     db = ctx.db
     init_db(db)
+    gas_bases.init(db)
     ensure_admin(db, ctx.cfg["data_dir"])
     admin_file = Path(ctx.cfg["data_dir"]) / ADMIN_FILE
     tokens = Tokens(ctx.cfg["data_dir"])
@@ -1555,6 +1557,86 @@ def build_routes(ctx, public: bool) -> list[Route]:
             push(rows[0]["driver_id"], "Заказ отменён", f"{rows[0]['client']}: {rows[0]['liters']:g} л")
         return JSONResponse({"ok": True})
 
+    # ---- остатки газа на базах и движение газа через базы
+    @handler
+    async def bases_api(request: Request):
+        logist_of(request)
+        if request.method == "POST":
+            b = await body(request)
+            name = text(b.get("name"), "Название базы", 60)
+            bid = b.get("id")
+            clash = [r for r in db.q("SELECT id, name FROM bases") if r["name"].casefold() == name.casefold()]
+            if clash and clash[0]["id"] != bid:
+                raise Bad("Такая база уже есть", 409)
+            if bid:
+                if not db.q("SELECT 1 FROM bases WHERE id=?", (bid,)):
+                    raise Bad("База не найдена", 404)
+                db.x("UPDATE bases SET name=?, active=? WHERE id=?", (name, int(b.get("active", True) is not False), bid))
+            else:
+                bid = db.x("INSERT INTO bases(name) VALUES(?)", (name,))
+            if b.get("scale"):                       # весы АвтоВес — только на одной базе
+                db.x("UPDATE bases SET scale=CASE WHEN id=? THEN 1 ELSE 0 END", (bid,))
+            elif "scale" in b:
+                db.x("UPDATE bases SET scale=0 WHERE id=?", (bid,))
+            return JSONResponse({"ok": True, "id": bid})
+        month = request.query_params.get("month") or datetime.now().strftime("%Y-%m")
+        if not re.fullmatch(r"\d{4}-\d{2}", month):
+            raise Bad("Некорректный месяц")
+        dens = density()
+        moves = gas_bases.manual_moves(db, month + "-01", month + "-31T23:59:59") + \
+            [x | {"base": next((b["name"] for b in db.q("SELECT id, name FROM bases") if b["id"] == x["base_id"]), "")}
+             for x in gas_bases.scale_loadings(db, dens, month + "-01", month + "-31T23:59:59")]
+        moves.sort(key=lambda m: m["ts"], reverse=True)
+        return JSONResponse({"now": gas_bases.balances(db, dens), "stats": gas_bases.month_stats(db, dens, month),
+                             "moves": moves, "kinds": gas_bases.KINDS, "density": dens,
+                             "all": db.q("SELECT * FROM bases ORDER BY id")})
+
+    @handler
+    async def base_move_api(request: Request):
+        u = logist_of(request)
+        b = await body(request)
+        kind = b.get("kind")
+        if kind not in gas_bases.KINDS:
+            raise Bad("Выберите, что записать")
+        base = db.q("SELECT * FROM bases WHERE id=? AND active=1", (b.get("base_id"),))
+        if not base:
+            raise Bad("Выберите базу")
+        unit = b.get("unit") or "l"
+        try:
+            amount = float(str(b.get("amount")).replace(",", ".").replace(" ", ""))
+        except ValueError as exc:
+            raise Bad("Количество: укажите число") from exc
+        if amount != amount or abs(amount) > 10_000_000:
+            raise Bad("Количество: укажите число")
+        if kind != "adjust" and amount < 0 or (kind in ("receipt", "loading") and amount == 0):
+            raise Bad("Количество должно быть больше нуля")
+        liters = {"l": amount, "kg": amount / density(), "t": amount * 1000 / density()}.get(unit)
+        if liters is None:
+            raise Bad("Единицы: литры, килограммы или тонны")
+        ts = str(b.get("ts") or "")[:16]
+        try:
+            moment = datetime.fromisoformat(ts) if ts else datetime.now()
+        except ValueError as exc:
+            raise Bad("Некорректные дата и время") from exc
+        plate = norm_plate(str(b.get("plate") or ""))[0] if b.get("plate") else ""
+        if kind == "loading" and len(plate) < 6:
+            raise Bad("Отгрузка: укажите машину")
+        mid = db.x("INSERT INTO base_moves(base_id,kind,liters,ts,plate,doc,comment,created,created_by) VALUES(?,?,?,?,?,?,?,?,?)",
+                   (base[0]["id"], kind, round(liters, 1), moment.isoformat(timespec="seconds"), plate,
+                    text(b.get("doc"), "Документ", 60, False), text(b.get("comment"), "Комментарий", 200, False),
+                    now_iso(), u["login"]))
+        return JSONResponse({"ok": True, "id": mid, "liters": round(liters, 1)})
+
+    @handler
+    async def base_move_delete(request: Request):
+        u = logist_of(request)
+        mid = request.path_params["mid"]
+        if not db.q("SELECT 1 FROM base_moves WHERE id=? AND deleted IS NULL", (mid,)):
+            raise Bad("Запись не найдена", 404)
+        db.x("UPDATE base_moves SET deleted=? WHERE id=?", (now_iso(), mid))
+        ctx.ctrl.event(f"Логист {u['login']}: удалена запись движения газа на базе")
+        return JSONResponse({"ok": True})
+
     # ---- дозаправки цистерн газом: точки заправки и учёт по дням
     def refuel_rows(start: str, end: str) -> list[dict]:
         return db.q("SELECT * FROM refuels WHERE deleted IS NULL AND ts>=? AND ts<=? ORDER BY ts DESC",
@@ -2165,6 +2247,9 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/orders/{oid:int}/seen", order_note_done, methods=["POST"]),
         Route("/api/logist/amo/leads", amo_leads),
         Route("/api/logist/stations", stations_api, methods=["GET", "POST"]),
+        Route("/api/logist/bases", bases_api, methods=["GET", "POST"]),
+        Route("/api/logist/bases/moves", base_move_api, methods=["POST"]),
+        Route("/api/logist/bases/moves/{mid:int}", base_move_delete, methods=["DELETE"]),
         Route("/api/logist/refuels", refuels_api),
         Route("/api/logist/refuels/{rid}", refuel_delete, methods=["DELETE"]),
         Route("/api/logist/amo/assign", amo_assign_api, methods=["POST"]),

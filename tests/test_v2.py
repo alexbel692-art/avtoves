@@ -1439,9 +1439,77 @@ def test_lpg_percent_at_unload_and_refuels(env):
         page.click("#save-refuel")
         expect(page.locator(".toast")).to_contain_text("Дозаправка записана")
         page.click("#tab-day")
-        expect(page.locator("#refuel-total")).to_have_text("3\xa0500")
+        # f1 (5 000 л) попадает в сегодняшний день, только если тест идёт не сразу после полуночи
+        same_day = (t0 + timedelta(hours=1)).date() == datetime.now().date()
+        expect(page.locator("#refuel-total")).to_have_text("8\xa0500" if same_day else "3\xa0500")
         expect(page.locator(".trip.lpg, .meta.lpg").first).to_contain_text("20 %")
         page.screenshot(path=SHOTS / "app-day-refuel.png", full_page=True)
         browser.close()
     assert errors == []
     assert ctx.db.q("SELECT liters, station FROM refuels WHERE liters=3500")[0]["station"] == "АГЗС Газпром, Минское ш. 45 км"
+
+
+def test_gas_stock_on_bases(env):
+    """Остатки газа на базах: замер + приход по накладным − отгрузка (по весам и вручную); статистика за месяц."""
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    now = datetime.now()
+    hm = lambda d: d.strftime("%Y-%m-%dT%H:%M")      # noqa: E731
+    r = call(public, "/api/logist/bases", token=logist)[1]
+    ids = {b["name"]: b["id"] for b in r["all"]}
+    assert list(ids) == ["Онуфриево", "Мотяково"]
+    # Весы АвтоВес — на Мотяково; остатки по замеру — от них идёт счёт
+    assert call(public, "/api/logist/bases", "POST", {"id": ids["Мотяково"], "name": "Мотяково", "scale": True}, logist)[0] == 200
+    mv = lambda **b: call(public, "/api/logist/bases/moves", "POST", b, logist)   # noqa: E731
+    assert mv(kind="count", base_id=ids["Онуфриево"], amount="100 000", unit="l", ts=hm(now - timedelta(hours=6)))[0] == 200
+    assert mv(kind="count", base_id=ids["Мотяково"], amount=50000, unit="l", ts=hm(now - timedelta(hours=6)))[0] == 200
+    code, res = mv(kind="receipt", base_id=ids["Мотяково"], amount="20", unit="t", ts=hm(now - timedelta(hours=5)), doc="ТН-118")
+    assert code == 200 and res["liters"] == round(20000 / 0.54, 1)
+    assert mv(kind="loading", base_id=ids["Онуфриево"], amount=10000, unit="l", ts=hm(now - timedelta(hours=4)))[0] == 400   # без машины
+    code, res = mv(kind="loading", base_id=ids["Онуфриево"], amount=10000, unit="l", plate="в222вв26", ts=hm(now - timedelta(hours=4)))
+    loading_id = res["id"]
+    assert mv(kind="receipt", base_id=ids["Онуфриево"], amount=0, unit="l")[0] == 400
+
+    # Газовоз залился на Мотяково (весы): газ при выезде − газ при заезде
+    token = driver_token(public)
+    weigh(ctx, public, token, "arrival", 15500, now - timedelta(hours=3))          # 500 кг газа в цистерне
+    weigh(ctx, public, token, "departure", 28500, now - timedelta(hours=2))        # 13 500 кг
+    assert unload(public, token, "b1", 12000, now - timedelta(hours=1))["ok"]
+    r = call(public, "/api/logist/bases", token=logist)[1]
+    now_l = {b["name"]: b["liters"] for b in r["now"]["bases"]}
+    loaded = round(13000 / 0.54)
+    assert now_l == {"Онуфриево": 90000, "Мотяково": 50000 + round(20000 / 0.54) - loaded}
+    assert r["now"]["total"] == sum(now_l.values())
+    stats = {b["name"]: (b["received"], b["loaded"], b["delivered"]) for b in r["stats"]["bases"]}
+    if (now - timedelta(hours=5)).month == now.month and (now - timedelta(hours=1)).month == now.month:
+        assert stats == {"Онуфриево": (0, 10000, 0), "Мотяково": (round(20000 / 0.54), loaded, 12000)}
+    assert any(m["source"] == "scale" and m["liters"] == loaded for m in r["moves"])
+
+    # Новый замер обнуляет счёт; удалённая запись не считается
+    assert call(public, f"/api/logist/bases/moves/{loading_id}", "DELETE", token=logist)[0] == 200
+    assert {b["name"]: b["liters"] for b in call(public, "/api/logist/bases", token=logist)[1]["now"]["bases"]}["Онуфриево"] == 100000
+    assert mv(kind="count", base_id=ids["Мотяково"], amount=40000, unit="l", ts=hm(now))[0] == 200
+    assert {b["name"]: b["liters"] for b in call(public, "/api/logist/bases", token=logist)[1]["now"]["bases"]}["Мотяково"] == 40000
+    assert call(public, "/api/logist/bases", token=ctx.admin)[0] == 403
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 1366, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(public + "/logist")
+        page.fill("#l-login", "olga")
+        page.fill("#l-pass", "parol-logista")
+        page.click("#l-enter")
+        page.click("nav [data-tab=bases]")
+        expect(page.locator("#base-total .v")).to_contain_text("140")
+        page.click("#base-receipt")
+        page.select_option("dialog select[name=base_id]", label="Онуфриево")
+        page.fill("dialog input[name=amount]", "5000")
+        page.fill("dialog input[name=doc]", "ТН-119")
+        page.click("dialog button[type=submit]")
+        expect(page.locator(f"[data-base='{ids['Онуфриево']}'] .v")).to_contain_text("105")
+        expect(page.locator("#base-moves")).to_contain_text("ТН-119")
+        page.screenshot(path=SHOTS / "bases.png", full_page=True)
+        browser.close()
+    assert errors == []
