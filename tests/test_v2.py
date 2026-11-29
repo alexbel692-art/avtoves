@@ -931,7 +931,8 @@ def test_map_in_browser(env):
         expect(popup).to_contain_text("63,46 %")
         expect(popup).not_to_contain_text("user_param")              # лишнее из трекера не показываем
         expect(popup.locator("td.empty-v")).to_have_text(["нет данных"])   # плотность с ошибкой расчёта
-        expect(page.locator("#fleet .chips")).to_have_text("ДУТ бак: 400 л; Уровень ППМ: 63,46 %")
+        expect(page.locator("#fleet .chips span")).to_have_text(["ДУТ бак: 400 л", "Уровень ППМ: 63,46 %"])
+        expect(page.locator(".car-mark .pill")).to_contain_text("Т100АА26")
         page.evaluate("updateMap()")                                  # обновление раз в 30 секунд
         page.wait_for_timeout(500)
         expect(page.locator(".car-mark")).to_have_count(1)

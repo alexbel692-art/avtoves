@@ -168,8 +168,8 @@ details.tableview summary { cursor:pointer; color:var(--muted); }
 .pick-list select { min-height:32px; }
 .pick-list input[type=checkbox] { min-height:0; width:18px; height:18px; }
 .map-wrap { display:grid; grid-template-columns:minmax(0,1fr) 310px; gap:14px; }
-#map { height:calc(100vh - 170px); min-height:420px; background:#c9d2da; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
-.fleet { display:flex; flex-direction:column; gap:8px; max-height:calc(100vh - 170px); overflow-y:auto; }
+#map { height:calc(100vh - 250px); min-height:420px; background:#c9d2da; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+.fleet { display:flex; flex-direction:column; gap:8px; max-height:calc(100vh - 250px); overflow-y:auto; }
 .fleet > * { flex-shrink:0; }
 .fleet button { text-align:left; font-weight:400; padding:9px 11px; border-color:var(--line); }
 .fleet b { display:block; }
@@ -271,6 +271,49 @@ aside .user .av { width:36px; height:36px; border-radius:50%; background:var(--a
 aside .user .nm { display:flex; flex-direction:column; min-width:0; }
 aside .user .nm b { color:#fff; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 aside .user .nm button { padding:0; min-height:0; font-size:12.5px; color:var(--side-ink); }
+aside .user .nm { flex:1; }
+aside .user .out { margin-left:auto; padding:6px; min-height:0; border:0; background:none; color:var(--side-ink); }
+aside .user .out:hover { color:#fff; }
+aside .theme-pick { display:flex; gap:4px; padding:4px !important; margin:0 4px 8px; background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.08); border-radius:10px; }
+aside .theme-pick button { flex:1; font-size:12.5px; min-height:32px; padding:3px 6px; border:0; border-radius:7px; background:none; color:var(--side-ink); white-space:nowrap; }
+aside .theme-pick button[aria-pressed="true"], html.dark aside .theme-pick button[aria-pressed="true"] { background:var(--accent); color:#fff; box-shadow:0 4px 14px rgba(47,128,237,.35); }
+aside .theme-pick svg.bi, aside .user .out svg.bi { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; vertical-align:-3px; margin-right:5px; }
+aside .user .out svg.bi { width:20px; height:20px; margin:0; }
+/* ---- карта автопарка */
+.live-state .dot { display:inline-block; width:9px; height:9px; border-radius:50%; background:#2fd27a; box-shadow:0 0 8px #2fd27a; margin-right:8px; vertical-align:1px; }
+#map { border-radius:16px; box-shadow:0 10px 30px rgba(0,0,0,.25); }
+html.dark #map { background:#0b1626; border-color:var(--line); }
+html.dark #map .leaflet-tile-pane { filter:invert(1) hue-rotate(195deg) brightness(.78) contrast(1.05) saturate(.55); }
+html.dark #map .leaflet-control-zoom a, html.dark #map .leaflet-bar a { background:#0f2240; color:#e7eef8; border-color:#1b3253; }
+html.dark #map .leaflet-control-attribution { background:rgba(8,19,37,.75); color:#8da3c0; } html.dark #map .leaflet-control-attribution a { color:#8db7ff; }
+html.dark .leaflet-popup-content-wrapper, html.dark .leaflet-popup-tip { background:#0f2240; color:var(--ink); }
+.car-mark span.pill { display:inline-flex; align-items:center; gap:6px; transform:translate(-50%,-50%); white-space:nowrap; background:#fff; color:#0b1a31; border:2px solid #2f80ed; border-radius:9px; padding:2px 9px 2px 3px; font-weight:800; font-size:13.5px; box-shadow:0 4px 14px rgba(0,0,0,.35); }
+.car-mark span.pill i { width:24px; height:24px; border-radius:6px; background:#2f80ed; display:inline-flex; align-items:center; justify-content:center; }
+.car-mark span.pill svg { width:16px; height:16px; fill:none; stroke:#fff; stroke-width:2; stroke-linejoin:round; }
+.car-mark.old span.pill { border-color:#8da3c0; color:#5d7290; } .car-mark.old span.pill i { background:#8da3c0; }
+.fleet-tools { display:flex; gap:8px; position:sticky; top:0; z-index:1; background:var(--bg); padding-bottom:4px; }
+.fleet-tools .fs { flex:1; position:relative; } .fleet-tools .fs svg { position:absolute; left:11px; top:50%; transform:translateY(-50%); width:17px; height:17px; fill:none; stroke:var(--muted); stroke-width:2; pointer-events:none; }
+.fleet-tools input { width:100%; padding-left:36px; border-radius:10px; }
+.fleet-tools button { padding:6px 10px; border-radius:10px; } .fleet-tools button svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2; stroke-linejoin:round; vertical-align:-4px; }
+.fleet-tools button[aria-pressed="true"] { background:var(--accent); color:#fff; border-color:var(--accent); }
+.fleet-list { display:flex; flex-direction:column; gap:8px; }
+.vcard { background:var(--paper); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:12px; overflow:hidden; }
+.vcard.old { border-left-color:var(--muted); }
+.vcard.open { border-color:var(--accent); box-shadow:0 0 0 1px rgba(47,128,237,.35), 0 8px 24px rgba(47,128,237,.15); }
+html.dark .vcard { background:linear-gradient(180deg,#0f2240,#0b1a31); }
+.fleet .vcard > button { display:grid; grid-template-columns:40px minmax(0,1fr) 22px; gap:4px 12px; align-items:center; width:100%; border:0; border-radius:0; background:none; padding:10px 12px; text-align:left; }
+.vcard .vi { width:40px; height:40px; border-radius:50%; background:rgba(47,128,237,.15); display:flex; align-items:center; justify-content:center; grid-row:span 3; }
+.vcard .vi svg { width:22px; height:22px; fill:none; stroke:var(--accent); stroke-width:2; stroke-linejoin:round; }
+.vcard.old .vi svg { stroke:var(--muted); }
+.fleet .vcard b { display:block; font-size:16px; }
+.vcard .drv, .vcard .meta { font-size:13px; color:var(--muted); grid-column:2; }
+.vcard .drv svg { width:13px; height:13px; fill:none; stroke:currentColor; stroke-width:2; vertical-align:-2px; margin-right:4px; }
+.vcard .chev { grid-column:3; grid-row:1 / span 3; width:20px; height:20px; fill:none; stroke:var(--muted); stroke-width:2; transition:transform .15s; }
+.vcard.open .chev { transform:rotate(180deg); }
+.vcard .chips { display:grid; gap:6px; padding:2px 14px 12px 64px; font-size:13.5px; }
+.vcard .chips span { display:flex; align-items:center; gap:8px; }
+.vcard .chips svg { width:16px; height:16px; fill:none; stroke:var(--accent); stroke-width:2; flex:none; }
+.vcard:not(.open) .chips { display:none; }
 /* ---- шапка с картинкой */
 .hero { position:relative; margin:-22px -26px 18px; padding:26px 26px 22px; min-height:150px; display:flex; flex-direction:column; justify-content:flex-end; gap:6px;
   background:linear-gradient(90deg, var(--bg) 0%, var(--bg) 30%, rgba(8,19,37,.55) 55%, rgba(8,19,37,0) 75%), url(/static/brand/header.jpg) right center / auto 100% no-repeat, #0b1a31; color:#fff; overflow:hidden; }
@@ -301,6 +344,8 @@ html:not(.dark) .tank-card.total { background:#eaf2ff; }
 .tank-card .tag { color:var(--ok); font-size:12px; font-weight:700; }
 .tank-card .tk { width:100%; max-width:360px; height:auto; margin:2px auto 0; display:block; overflow:visible; }
 .tank-card .tk text { font:800 44px "Segoe UI",Roboto,sans-serif; fill:#fff; paint-order:stroke; stroke:rgba(4,14,30,.45); stroke-width:5px; letter-spacing:.5px; }
+.tank-card .tk text.nocap { font-size:22px; font-weight:700; fill:#5d7290; stroke:none; }
+.tank-card .setcap { align-self:center; margin-top:4px; font-size:13px; min-height:30px; padding:3px 12px; }
 .tank-card .amt { font-size:17px; color:var(--muted); font-variant-numeric:tabular-nums; }
 .tank-card .amt .v { color:var(--ink); font-weight:800; font-size:19px; white-space:nowrap; }
 .tank-card .s { font-size:12.5px; color:var(--muted); }
@@ -329,6 +374,7 @@ html:not(.dark) .tank-card.total { background:#eaf2ff; }
   .hero-main .big { font-size:36px; }
   .map-wrap { grid-template-columns:1fr; } #map { height:60vh; } .fleet { max-height:none; }
   aside .search { display:block; } aside .view-opts { display:none !important; }
+  aside .theme-pick { flex:1; }
   .hero { margin:-14px -12px 14px; min-height:120px; background-size:auto 100%; background-position:70% center; }
   .hero .note { max-width:none; }
   .dcol { flex-basis:78vw; max-height:none; }
@@ -465,12 +511,16 @@ async function render() {
         el('input', { name: 'q', id: 'search', type: 'search', placeholder: 'Поиск: клиент, телефон, машина', value: tab === 'search' ? searchQ : '', 'aria-label': 'Поиск' }), navIcon('search')) : null,
       el('nav', { 'aria-label': 'Разделы' }, groups.map(([name, items]) => [name ? el('div', { class: 'group' }, name) : null,
         items.map(([id, label]) => el('button', { 'data-tab': id, 'aria-current': tab === id ? 'page' : null, onclick: () => { tab = id; render(); } }, navIcon(id), label))])),
-      el('div', { class: 'who' }, el('div', { class: 'view-opts' },
-        el('button', { id: 'opt-dark', 'aria-pressed': uiOpt('dark') ? 'true' : 'false', onclick: () => toggleOpt('dark') }, 'Ночная тема'),
-        el('button', { id: 'opt-compact', 'aria-pressed': uiOpt('compact') ? 'true' : 'false', onclick: () => toggleOpt('compact') }, 'Компактно')),
+      el('div', { class: 'who' },
+        el('div', { class: 'theme-pick', role: 'group', 'aria-label': 'Тема оформления' },
+          el('button', { id: 'theme-dark', 'aria-pressed': uiOpt('dark') ? 'true' : 'false', onclick: () => setTheme(true), title: 'Тёмная тема' }, navIcon('moon', 'bi'), 'Тёмная'),
+          el('button', { id: 'theme-light', 'aria-pressed': uiOpt('dark') ? 'false' : 'true', onclick: () => setTheme(false), title: 'Светлая тема' }, navIcon('sun', 'bi'), 'Светлая')),
+        el('div', { class: 'view-opts' },
+          el('button', { id: 'opt-compact', 'aria-pressed': uiOpt('compact') ? 'true' : 'false', onclick: () => toggleOpt('compact') }, 'Компактные таблицы')),
         el('div', { class: 'user' }, el('span', { class: 'av', 'aria-hidden': 'true' }, initials(me.name || me.login)),
           el('span', { class: 'nm' }, el('b', null, me.name || me.login),
-            el('button', { id: 'logout', onclick: () => { setToken(null); dashMonth = null; stopLive(); render(); } }, 'Выйти (' + me.login + ')')))));
+            el('button', { id: 'logout', onclick: logout }, 'Выйти (' + me.login + ')')),
+          el('button', { class: 'out', 'aria-label': 'Выйти', title: 'Выйти', onclick: logout }, navIcon('logout', 'bi')))));
     const body = await ({ home: renderHome, notices: renderNotices, map: renderMap, orders: renderOrders, requests: renderRequests, bases: renderBases, today: renderToday, dispatch: renderDispatch, search: renderSearch, refuels: renderRefuels, amocrm: renderAmo, report: renderReport, legs: renderLegs, weighings: renderWeighings, clients: renderClients, drivers: renderDrivers, logists: renderLogists, stavtrack: renderStavtrack, routing: renderRouting, driverapp: renderDriverApp })[tab]();
     if (run !== renderCount) return;
     view.className = 'app';
@@ -916,7 +966,13 @@ const NAV_ICONS = {
   stavtrack: 'M12 14l4-4M4 18a9 9 0 1 1 16 0', routing: 'M4 11 20 4l-7 16-2-7z', driverapp: 'M7 2h10v20H7zM11 18h2',
   clients: 'M4 21V5l8-3 8 3v16M9 21v-5h6v5M8 9h.01M12 9h.01M16 9h.01M8 13h.01M12 13h.01M16 13h.01', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-4.3-4.3',
   plus: 'M12 5v14M5 12h14', gauge: 'M12 14l4-4M4 18a9 9 0 1 1 16 0', swap: 'M7 7h11l-3-3M17 17H6l3 3', sliders: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4',
-  pin: 'M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z', info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01',
+  pin: 'M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z',
+  truck: 'M2 7h11v9H2zM13 10h4l3 3v3h-7M6 19a1.8 1.8 0 1 0 0-3.6A1.8 1.8 0 0 0 6 19zM17 19a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z',
+  drop: 'M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11z', thermo: 'M10 13.5V5a2 2 0 1 1 4 0v8.5a4 4 0 1 1-4 0z', percent: 'M19 5 5 19M7 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  cube: 'M12 3 20 7.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', chevron: 'M6 9l6 6 6-6', filter: 'M3 5h18l-7 8v6l-4-2v-4z',
+  user: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0', logout: 'M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3',
+  sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+  moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z', info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01',
 };
 function navIcon(id, cls) {
   const NS = 'http://www.w3.org/2000/svg';
@@ -978,7 +1034,8 @@ function tankSvg(pct, label) {
   let ladder = 'M230 18V160M246 18V160';
   for (let y = 26; y < 160; y += 11) ladder += `M230 ${y}H246`;
   svgEl.append(mk('path', { ...metal, d: ladder, 'stroke-width': 2 }));
-  svgEl.append(mk('text', { x: 160, y: 113, 'text-anchor': 'middle' }, [document.createTextNode(known ? fmt(Math.round(pct)) + '%' : '—')]));
+  svgEl.append(mk('text', known ? { x: 160, y: 113, 'text-anchor': 'middle' } : { x: 160, y: 104, 'text-anchor': 'middle', class: 'nocap' },
+    [document.createTextNode(known ? fmt(Math.round(pct)) + '%' : 'нет объёма')]));
   return svgEl;
 }
 function sparkline(values, color) {
@@ -996,6 +1053,13 @@ function sparkline(values, color) {
   svgEl.append(mk('polygon', { points: `0,${h} ${line} ${w},${h}`, fill: `url(#${id})` }));
   svgEl.append(mk('polyline', { points: line, fill: 'none', stroke: color, 'stroke-width': 2.2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
   return svgEl;
+}
+
+function logout() { setToken(null); dashMonth = null; stopLive(); render(); }
+function setTheme(dark) {
+  try { localStorage.setItem('av.ui.dark', dark ? '1' : '0'); } catch (e) { /* без памяти браузера — только на этот раз */ UI_DEFAULT.dark = dark; }
+  applyUi();
+  document.querySelectorAll('#theme-dark, #theme-light').forEach((b) => b.setAttribute('aria-pressed', String((b.id === 'theme-dark') === dark)));
 }
 
 // ----- оформление кабинета: тёмная тема и компактные таблицы (хранится в браузере)
@@ -1069,7 +1133,7 @@ async function renderToday() {
       kpi('Не получилось', fmt(L.failed), L.failed ? 'смотрите в заявках' : null, { onclick: L.failed ? go('requests') : null, cls: L.failed ? 'urgent' : '' })),
     el('h2', null, 'Газ на базах'),
     el('div', { class: 'tanks', id: 'today-bases' },
-      r.bases.bases.map((b) => tankCard(b.name, b.liters, b.pct, b.capacity_l, b.count_ts ? (b.capacity_l ? null : 'объём ёмкостей не задан') : 'нет замера', { id: b.id })),
+      r.bases.bases.map((b) => tankCard(b.name, b.liters, b.pct, b.capacity_l, b.count_ts ? (b.capacity_l ? null : 'объём не задан — укажите в «Базы и остатки → Базы и весы»') : 'нет замера', { id: b.id })),
       tankCard('Всего', r.bases.total, r.bases.pct, r.bases.capacity_l, null, { total: true })),
     el('div', { class: 'columns' },
       el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, 'В пути сейчас'), el('button', { class: 'small', onclick: go('map') }, navIcon('pin'), 'Карта')),
@@ -1361,11 +1425,59 @@ function stopMap() {
     map = null;
   }
 }
+const fleetView = { q: '', liveOnly: false, open: new Set(), data: null, first: true };
 function renderMap() {
   return el('div', null,
-    el('div', { class: 'controls' }, el('span', { id: 'map-state' }, 'Загрузка…')),
+    el('p', { class: 'note live-state' }, el('i', { class: 'dot' }), el('span', { id: 'map-state' }, 'Загрузка…')),
     el('div', { class: 'error', role: 'alert', id: 'map-error' }),
-    el('div', { class: 'map-wrap' }, el('div', { id: 'map' }), el('div', { class: 'fleet', id: 'fleet' })));
+    el('div', { class: 'map-wrap' }, el('div', { id: 'map' }),
+      el('div', { class: 'fleet', id: 'fleet' },
+        el('div', { class: 'fleet-tools' },
+          el('label', { class: 'fs' }, el('input', { type: 'search', id: 'fleet-q', placeholder: 'Поиск по госномеру', 'aria-label': 'Поиск по госномеру', value: fleetView.q,
+            oninput: (e) => { fleetView.q = e.target.value; drawFleet(); } }), navIcon('search')),
+          el('button', { id: 'fleet-live', title: 'Только машины на связи', 'aria-label': 'Только машины на связи', 'aria-pressed': String(fleetView.liveOnly),
+            onclick: (e) => { fleetView.liveOnly = !fleetView.liveOnly; e.currentTarget.setAttribute('aria-pressed', String(fleetView.liveOnly)); drawFleet(); } }, navIcon('filter'))),
+        el('div', { id: 'fleet-list', class: 'fleet-list' }))));
+}
+// значок датчика по смыслу: топливо, температура, процент, объём, масса
+function sensorIcon(x) {
+  if (x.type === 'fuel' || /топл|дут/i.test(x.name)) return 'drop';
+  if (/темп/i.test(x.name)) return 'thermo';
+  if (x.unit === '%' || /процент|ппм|уров/i.test(x.name)) return 'percent';
+  if (/объ[её]м/i.test(x.name)) return 'cube';
+  if (/масс|вес/i.test(x.name)) return 'weighings';
+  return 'gauge';
+}
+// список машин справа от карты: поиск по номеру, фильтр «на связи», раскрытие карточки
+function drawFleet() {
+  const box = document.getElementById('fleet-list');
+  if (!box || !map || !fleetView.data) return;
+  const { data, items } = fleetView.data;
+  const kit = kits[map.kit];
+  const q = fleetView.q.trim().toUpperCase().replace(/\s+/g, '');
+  const cards = [];
+  for (const v of data.vehicles) {
+    if (q && !(v.plate + (v.trailer || '')).toUpperCase().replace(/\s+/g, '').includes(q)) continue;
+    if (fleetView.liveOnly && v.stale) continue;
+    const mk = map.marks.find((x) => x.plate === v.plate);
+    const open = fleetView.open.has(v.plate);
+    const sens = keySensors(v);
+    const card = el('div', { class: 'vcard' + (v.stale ? ' old' : '') + (open ? ' open' : '') },
+      el('button', { 'aria-expanded': String(open), onclick: () => {
+        if (fleetView.open.has(v.plate)) fleetView.open.delete(v.plate); else fleetView.open.add(v.plate);
+        if (mk) kit.focus(map, mk.mark, [v.lat, v.lon]);
+        drawFleet();
+      } },
+        el('span', { class: 'vi' }, navIcon('truck')),
+        el('b', null, v.plate + (v.trailer ? ' + ' + v.trailer : '')),
+        el('span', { class: 'drv' }, navIcon('user'), v.driver || 'Водитель неизвестен'),
+        el('span', { class: 'meta' }, (v.stale ? 'Давно нет данных' : v.speed + ' км/ч') + ` · заказов: ${v.orders.length} · слито ${fmt(v.today_l)} л`),
+        navIcon('chevron', 'chev')),
+      sens.length ? el('div', { class: 'chips' }, sens.slice(0, 6).map((x) => el('span', null, navIcon(sensorIcon(x), 'si'), x.name + ': ' + sensorValue(x)))) : null);
+    cards.push(card);
+  }
+  if (!cards.length && data.vehicles.length) cards.push(el('p', { class: 'empty' }, 'Машин по этому условию нет.'));
+  box.replaceChildren(...items.filter((x) => x.id !== 'unlinked'), ...cards, ...items.filter((x) => x.id === 'unlinked'));
 }
 const noData = (x) => x.value === null || x.value === undefined || x.value === '';
 const sensorValue = (x) => (x.value === true ? 'вкл' : x.value === false ? 'выкл' : noData(x) ? 'нет данных' : (typeof x.value === 'number' ? fmt(x.value) : String(x.value)) + (x.unit ? ' ' + x.unit : ''));
@@ -1401,7 +1513,7 @@ const kits = {
     },
     clear(m) { m.marks.forEach((x) => x.mark.remove()); },
     car(m, v) {
-      return L.marker([v.lat, v.lon], { icon: L.divIcon({ className: 'car-mark' + (v.stale ? ' old' : ''), html: el('span', null, v.plate), iconSize: null }), title: v.plate })
+      return L.marker([v.lat, v.lon], { icon: L.divIcon({ className: 'car-mark' + (v.stale ? ' old' : ''), html: el('span', { class: 'pill' }, el('i', null, navIcon('truck')), v.plate), iconSize: null }), title: v.plate })
         .addTo(m.obj).bindPopup(carCard(v), { autoPan: false });
     },
     client(m, c, fuzzy) {
@@ -1475,13 +1587,11 @@ async function updateMap() {
     map.marks.push({ mark, plate: v.plate });
     points.push([v.lat, v.lon]);
     if (opened && opened.plate === v.plate) kit.open(mark);
-    items.push(el('button', { class: v.stale ? 'old' : 'live', onclick: () => kit.focus(map, mark, [v.lat, v.lon]) },
-      el('b', null, v.plate), v.driver || 'Водитель неизвестен', el('br'),
-      el('small', null, (v.stale ? 'Давно нет данных' : v.speed + ' км/ч') + `, заказов: ${v.orders.length}, слито ${fmt(v.today_l)} л`),
-      keySensors(v).length ? [el('br'), el('span', { class: 'chips' }, keySensors(v).slice(0, 4).map((x) => x.name + ': ' + sensorValue(x)).join('; '))] : null));
   }
   if (data.unlinked.length) items.push(el('p', { class: 'note', id: 'unlinked' }, 'Нет на карте: ' + data.unlinked.join(', ') + '. Привяжите их к устройствам на вкладке «Ставтрэк».'));
-  document.getElementById('fleet').replaceChildren(...items);
+  if (fleetView.first && data.vehicles.length) { fleetView.open.add(data.vehicles[0].plate); fleetView.first = false; }   // первая карточка раскрыта
+  fleetView.data = { data, items };
+  drawFleet();
   if (!map.fitted && points.length) { kit.fit(map, points); map.fitted = true; }
   const state = document.getElementById('map-state');
   state.replaceChildren(map.kit === 'stavtrack' ? el('a', { href: me.map.url, target: '_blank', rel: 'noopener noreferrer' }, 'Открыть карту Ставтрэка в новой вкладке') : '', ' ');
@@ -1640,7 +1750,8 @@ async function renderBases() {
     el('div', { class: 'tn' }, el('span', null, opt.name), b.scale ? el('span', { class: 'tag' }, 'весы АвтоВес') : null),
     tankSvg(b.pct),
     el('div', { class: 'amt' }, el('span', { class: 'v' }, fmt(opt.total ? b.total : b.liters) + ' л'), b.capacity_l ? ' из ' + fmt(Math.round(b.capacity_l)) + ' л' : null),
-    el('div', { class: 's' + (opt.bad ? ' bad' : '') }, opt.sub));
+    el('div', { class: 's' + (opt.bad ? ' bad' : '') }, opt.sub),
+    !opt.total && !b.capacity_l ? el('button', { class: 'setcap', onclick: setup }, 'Указать объём ёмкостей') : null);
   const icoBtn = (id, ico, label, onclick, primary) => el('button', { id, class: primary ? 'primary' : null, onclick }, navIcon(ico, 'bi'), label);
   return el('div', null,
     el('p', { class: 'note' }, 'Остаток = остаток по замеру + приход по накладным − отгружено в газовозы. ' +
