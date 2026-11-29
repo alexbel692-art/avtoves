@@ -530,7 +530,7 @@ def test_driver_app_and_logist_cabinet_in_browser(env):
         desk.click("#l-enter")
         expect(desk.locator("aside .brand small")).to_have_text("Администратор")
         expect(desk.locator("main h1")).to_have_text("Логисты и менеджеры")
-        expect(desk.locator("nav button")).to_have_text(["Логисты и менеджеры", "Водители", "amoCRM", "Ставтрэк",
+        expect(desk.locator("nav button[data-tab]")).to_have_text(["Логисты и менеджеры", "Водители", "amoCRM", "Ставтрэк",
                                                          "Маршруты", "Приложение водителя"])
         expect(desk.locator("#logists tbody tr")).to_have_count(2)
         expect(desk.locator("#logists")).to_contain_text("Администратор")

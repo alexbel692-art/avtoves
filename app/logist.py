@@ -1117,13 +1117,27 @@ def build_routes(ctx, public: bool) -> list[Route]:
                "clients": top("c.name"), "drivers": top("u.driver"), "managers": None,
                "pay": None, "invoices": db.q(f"SELECT COUNT(*) AS n {base} AND u.invoice='pending'" + mine, margs)[0]["n"],
                "unpaid": db.q(f"SELECT COUNT(*) AS n {base} AND u.paid='no'" + mine, margs)[0]["n"],
-               "orders": None, "on_road": None}
+               "orders": None, "on_road": None, "driver_stats": None}
         # оплата частных лиц за месяц: сколько выгрузок оплачено и нет
         pay = {r["p"]: r["n"] for r in db.q(
             f"SELECT COALESCE(u.paid,'') AS p, COUNT(*) AS n {base} AND c.private=1 AND u.ts>=? AND u.ts<?{mine} GROUP BY p",
             (start, end, *margs))}
         out["pay"] = {"yes": pay.get("yes", 0), "no": pay.get("no", 0)}
+        # клиенты: всего, новые (первая выгрузка в этом месяце), активные (брали газ в месяце), неактивные (больше 30 дней без газа)
+        firsts = db.q(f"SELECT u.client_id, MIN(u.ts) AS f, MAX(u.ts) AS l {base}{mine} GROUP BY u.client_id", margs)
+        prev_start = ym(py, pm) + "-01"
+        quiet = (now - timedelta(days=30)).isoformat(timespec="seconds")
+        out["client_stats"] = {
+            "total": db.q("SELECT COUNT(*) AS n FROM clients c WHERE c.active=1" + mine, margs)[0]["n"],
+            "new": sum(1 for r in firsts if start <= r["f"] < end),
+            "new_prev": sum(1 for r in firsts if prev_start <= r["f"] < start),
+            "active": out["total"]["clients"],
+            "inactive": sum(1 for r in firsts if r["l"] < quiet)}
         if owner is None:
+            worked = {r["d"] for r in db.q(f"SELECT DISTINCT u.driver AS d {base} AND u.ts>=? AND u.ts<? AND u.driver<>''",
+                                           (start, end))}
+            names = {r["name"] for r in db.q("SELECT name FROM drivers WHERE active=1")}
+            out["driver_stats"] = {"total": len(names | worked), "worked": len(worked), "idle": len(names - worked)}
             out["managers"] = top("(SELECT name FROM logists WHERE id=c.manager_id)", none="Без менеджера")
             st_ = {r["status"]: r["n"] for r in db.q(
                 "SELECT status, COUNT(*) AS n FROM orders WHERE day=? GROUP BY status", (today,))}

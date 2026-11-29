@@ -109,6 +109,26 @@ button.tile:hover { border-color:var(--accent); }
 .split-legend small { text-align:right; }
 .pay-line { margin:14px 0 0; padding-top:10px; border-top:1px solid var(--line); font-size:14px; }
 .dash .wide { grid-column:1 / -1; }
+.dash-head .grow { flex:1; }
+.dash-head button svg.bi, .card-h svg.hi, .tile svg.hi, .hero-main svg.hi { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; vertical-align:-3px; margin-right:7px; }
+.card-h h2 svg.hi { color:var(--accent); width:19px; height:19px; }
+.tile .k svg.hi { color:var(--accent); } .tile.alert .k svg.hi { color:var(--bad); }
+.hero-row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; }
+.hero-main .delta.up, html.dark .hero-main .delta.up { background:rgba(47,210,122,.18); color:#5ee39b; }
+.hero-main .delta.down, html.dark .hero-main .delta.down { background:rgba(255,93,93,.18); color:#ff8a8a; }
+.prevchip { display:inline-block; background:rgba(255,255,255,.1); border-radius:8px; padding:4px 10px; font-size:13.5px; color:#c8dbf5; }
+.dash-hero .hero-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px; }
+.dash-hero .hero-stats div { display:grid !important; grid-template-columns:auto 1fr; align-items:center; column-gap:2px; }
+.dash-hero .hero-stats div span { grid-column:2; margin-top:-2px; }
+.srows { display:grid; margin-bottom:10px; }
+.srow { display:grid; grid-template-columns:1fr 60px auto; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--line); font-size:14px; }
+.srow b { text-align:right; font-variant-numeric:tabular-nums; }
+.chip { font-size:12px; font-weight:700; border-radius:12px; padding:2px 9px; } .chip.up { background:rgba(47,210,122,.18); color:var(--ok); } .chip.down { background:rgba(255,93,93,.15); color:var(--bad); }
+.chart .lbl-mark { fill:var(--accent); opacity:.25; }
+html.dark .chart .bar { fill:url(#barGrad); }
+html.dark .chart .bar.soft { fill:#24466f; } html.dark .chart .bar.faint { fill:#142846; }
+html.dark .chart .bar:has(+ .hit:hover) { fill:#7cc4ff; }
+html.dark .hero-main { background:linear-gradient(160deg,#123166 0%,#0c2147 100%); border:1px solid #1d3f73; }
 .chart { position:relative; }
 .chart svg { width:100%; height:auto; display:block; }
 .chart .bar { fill:var(--series); }
@@ -118,10 +138,14 @@ button.tile:hover { border-color:var(--accent); }
 .chart text { font-size:11px; fill:var(--muted); }
 .chart text.val { fill:var(--ink); font-weight:700; }
 .chart line { stroke:var(--grid); }
-.hbars { display:grid; grid-template-columns:minmax(90px,38%) 1fr; gap:7px 10px; align-items:center; }
+.hbars { display:grid; grid-template-columns:minmax(90px,1.4fr) auto 44px minmax(80px,1fr); gap:0 14px; align-items:center; }
+.hbars > * { padding:7px 0; border-bottom:1px solid var(--line); }
+.hbars .pct { color:var(--muted); text-align:right; font-variant-numeric:tabular-nums; }
+.hbars .val { text-align:right; font-weight:700; }
 .hbars .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:14px; }
 .hbars .track { display:flex; align-items:center; gap:8px; min-width:0; }
-.hbars .fill { height:14px; background:var(--series); border-radius:0 4px 4px 0; min-width:2px; }
+.hbars .track { height:8px; padding:0; border:0; background:rgba(127,150,180,.22); border-radius:6px; overflow:hidden; align-self:center; }
+.hbars .fill { height:8px; background:linear-gradient(90deg,#1f6fdc,#3bb2ff); border-radius:6px; min-width:2px; }
 .hbars .track:hover .fill { background:#184f95; }
 .hbars .val { font-size:13px; font-variant-numeric:tabular-nums; white-space:nowrap; }
 .tip { position:fixed; z-index:50; background:var(--ink); color:#fff; padding:6px 9px; border-radius:7px; font-size:13px; pointer-events:none; white-space:nowrap; }
@@ -362,24 +386,63 @@ html:not(.dark) .tank-card.total { background:#eaf2ff; }
 .legend .li small { display:block; }
 .bars button svg, .controls button svg.bi { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; vertical-align:-3px; margin-right:6px; }
 .card-h .small svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:2; vertical-align:-2px; margin-right:5px; }
+@media (min-width:861px) { aside .brand .m-av, aside nav .m-more, aside nav svg.chv { display:none; } }
 @media (max-width:860px) {
   #view.app { grid-template-columns:1fr; }
-  aside { position:static; height:auto; padding:10px; }
-  aside nav { flex-direction:row; flex-wrap:wrap; }
+  aside { position:static; height:auto; padding:14px 14px 16px; gap:12px; border-right:0 !important; border-bottom:1px solid var(--line); }
+  aside .brand { padding:0 2px; } aside .brand img { width:46px; }
+  aside .brand span { font-size:21px; }
+  aside .m-av { margin-left:auto; width:44px; height:44px; border-radius:50%; background:var(--accent); color:#fff; font-weight:800; font-size:16px; display:flex; align-items:center; justify-content:center; box-shadow:0 4px 14px rgba(47,128,237,.4); }
+  aside .search input { min-height:44px; border-radius:12px; padding-left:40px; font-size:15px; }
+  aside .search svg { left:13px; right:auto; top:14px; }
+  aside nav { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  aside nav button { min-width:0; }
   aside .group { display:none; }
-  aside .who { margin-top:0; border-top:0; display:flex; align-items:center; gap:8px; padding-top:0; }
-  main.page { padding:14px 12px 40px; }
+  aside nav button { min-height:48px; padding:8px 12px; border-radius:12px !important; font-size:15px; }
+  aside nav button span { flex:1; min-width:0; line-height:1.15; overflow-wrap:anywhere; }
+  aside nav button.sec { padding:8px 9px 8px 11px; gap:8px; font-size:14.5px; }
+  aside nav button.pri { justify-content:center; background:rgba(255,255,255,.04) !important; border:1px solid rgba(255,255,255,.08) !important; }
+  aside nav button.pri span { flex:none; }
+  aside nav button.pri[aria-current="page"] { background:var(--accent) !important; border-color:var(--accent) !important; }
+  aside nav button.sec { border:1px solid rgba(255,255,255,.1) !important; background:rgba(255,255,255,.03) !important; }
+  aside nav button.sec[aria-current="page"] { border-color:var(--accent) !important; background:rgba(47,128,237,.18) !important; color:#fff; }
+  aside nav button.wide { grid-column:1 / -1; }
+  aside nav svg.chv { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:2; transform:rotate(-90deg); opacity:.7; flex:none; }
+  aside nav .m-more { grid-column:1 / -1; justify-content:center; min-height:40px; font-size:14px; color:var(--side-ink); border:1px dashed rgba(255,255,255,.15) !important; }
+  aside nav:not(.open) .sec { display:none; }
+  aside nav .when-open { display:none; } aside nav.open .when-open { display:inline; } aside nav.open .when-closed { display:none; }
+  aside .who { margin-top:0; border-top:0; display:flex; align-items:center; gap:12px; padding-top:2px; }
+  aside .who .theme-pick { flex:1 1 52%; margin:0; max-width:240px; }
+  aside .who .theme-pick button { min-height:40px; font-size:14px; }
+  aside .user { flex:1; border-left:1px solid rgba(255,255,255,.12); padding-left:14px !important; }
+  aside .user .av { display:none; }
+  aside .view-opts { display:none !important; }
+  main.page { padding:14px 14px 40px; }
   .dash { grid-template-columns:minmax(0,1fr); }
   .dash-hero { grid-template-columns:1fr; }
   .hero-main .big { font-size:36px; }
   .map-wrap { grid-template-columns:1fr; } #map { height:60vh; } .fleet { max-height:none; }
-  aside .search { display:block; } aside .view-opts { display:none !important; }
-  aside .theme-pick { flex:1; }
-  .hero { margin:-14px -12px 14px; min-height:120px; background-size:auto 100%; background-position:70% center; }
-  .hero .note { max-width:none; }
+  .hero, html:not(.dark) .hero { margin:0 0 16px; min-height:150px; padding:20px 18px; border:1px solid var(--line); border-radius:16px; overflow:hidden;
+    background:linear-gradient(90deg,#0b1a31 0%,#0b1a31 30%,rgba(11,26,49,.55) 58%,rgba(11,26,49,0) 78%), url(/static/brand/header.jpg) 86% center / auto 100% no-repeat, #0b1a31; }
+  .hero::after { display:none; }
+  .hero h1 { font-size:28px; }
+  .hero .note { max-width:60%; font-size:13px; text-shadow:0 1px 6px rgba(0,0,0,.6); }
+  aside .user .nm b, aside .user .nm button { white-space:nowrap; }
+  .kpis { grid-template-columns:1fr 1fr; gap:10px; }
+  .kpi { padding:12px 14px; align-items:flex-start; }
+  .kpi .v { font-size:30px; }
+  .kpi svg.spark { display:none; }
+  .tanks { grid-template-columns:1fr; }
+  .cards2 { grid-template-columns:minmax(0,1fr); }
+  .dash-head .grow { display:none; }
   .dcol { flex-basis:78vw; max-height:none; }
   .scroll { max-height:none; }
   #toasts { left:12px; right:12px; max-width:none; }
+}
+@media (max-width:420px) {
+  .hero .note { max-width:58%; }
+  .kpi .s { font-size:12px; }
+  aside .who { flex-wrap:wrap; }
 }
 </style>
 </head>
@@ -481,6 +544,7 @@ const act = (path) => async () => {
 };
 
 let renderCount = 0;
+let mobileMenu = null;     // телефон: null — меню раскрыто только на главной странице, true/false — как выбрал пользователь
 async function render() {
   const run = ++renderCount;
   stopMap();
@@ -506,11 +570,24 @@ async function render() {
     startLive();
     const head = el('aside', null,
       el('div', { class: 'brand' }, el('img', { src: '/static/brand/logo-mark.png', alt: '' }),
-        el('span', null, 'АвтоВес', el('small', null, me.admin ? 'Администратор' : manager ? 'Кабинет менеджера' : 'Кабинет логиста'))),
+        el('span', null, 'АвтоВес', el('small', null, me.admin ? 'Администратор' : manager ? 'Кабинет менеджера' : 'Кабинет логиста')),
+        el('span', { class: 'm-av', 'aria-hidden': 'true' }, initials(me.name || me.login))),
       me.role === 'logist' ? el('form', { class: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q.length >= 2) { searchQ = q; tab = 'search'; render(); } } },
         el('input', { name: 'q', id: 'search', type: 'search', placeholder: 'Поиск: клиент, телефон, машина', value: tab === 'search' ? searchQ : '', 'aria-label': 'Поиск' }), navIcon('search')) : null,
-      el('nav', { 'aria-label': 'Разделы' }, groups.map(([name, items]) => [name ? el('div', { class: 'group' }, name) : null,
-        items.map(([id, label]) => el('button', { 'data-tab': id, 'aria-current': tab === id ? 'page' : null, onclick: () => { tab = id; render(); } }, navIcon(id), label))])),
+      // на телефоне: два главных раздела — переключателем, остальные — плитками в две колонки (их можно свернуть)
+      el('nav', { 'aria-label': 'Разделы', class: mobileMenu === null ? (tab === tabs[0][0] ? 'open' : '') : (mobileMenu ? 'open' : '') },
+        groups.map(([name, items]) => [name ? el('div', { class: 'group' }, name) : null,
+          items.map(([id, label]) => {
+            const i = tabs.findIndex(([t]) => t === id);
+            const pri = i < 2 && tabs.length > 4;
+            const secs = tabs.length - 2;
+            return el('button', { 'data-tab': id, class: pri ? 'pri' : 'sec' + ((i - 2) === secs - 1 && secs % 2 ? ' wide' : ''), 'aria-current': tab === id ? 'page' : null,
+              onclick: () => { tab = id; mobileMenu = null; render(); } }, navIcon(id), el('span', null, label), pri ? null : navIcon('chevron', 'chv'));
+          })]),
+        el('button', { class: 'm-more', 'aria-expanded': 'false', onclick: (e) => {
+          const nav = e.currentTarget.parentNode; mobileMenu = !nav.classList.contains('open'); nav.classList.toggle('open', mobileMenu);
+          e.currentTarget.setAttribute('aria-expanded', String(mobileMenu));
+        } }, navIcon('orders'), el('span', { class: 'when-closed' }, 'Все разделы'), el('span', { class: 'when-open' }, 'Свернуть'))),
       el('div', { class: 'who' },
         el('div', { class: 'theme-pick', role: 'group', 'aria-label': 'Тема оформления' },
           el('button', { id: 'theme-dark', 'aria-pressed': uiOpt('dark') ? 'true' : 'false', onclick: () => setTheme(true), title: 'Тёмная тема' }, navIcon('moon', 'bi'), 'Тёмная'),
@@ -617,7 +694,7 @@ const roundedBar = (x, top, bw, base) => {
   return `M${x},${base} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${base} Z`;
 };
 // Столбчатая диаграмма: одна серия, сетка, подсказки; выделенные столбики — насыщенным цветом
-function barChart({ id, label, rows, value, name, tipText, strong, faint, onPick, avg, avgText }) {
+function barChart({ id, label, rows, value, name, tipText, strong, faint, onPick, avg, avgText, mark }) {
   const narrow = window.innerWidth < 640;               // на телефоне — крупнее подписи и реже деления
   const W = narrow ? 380 : 760, H = narrow ? 230 : 260, L = narrow ? 44 : 56, R = 8, T = 22, B = 28;
   const max = niceMax(Math.max(...rows.map(value), avg || 0));
@@ -640,7 +717,9 @@ function barChart({ id, label, rows, value, name, tipText, strong, faint, onPick
       onkeydown: onPick ? (e) => { if (e.key === 'Enter') onPick(d); } : null });
     tip(hit, tipText(d));
     parts.push(hit);
-    if (i % step === (rows.length - 1) % step) parts.push(svg('text', { x: x + bw / 2, y: H - 9, 'text-anchor': 'middle', class: strong && strong(d) ? 'on' : '' }, name(d)));
+    const marked = mark && mark(d);
+    if (marked) parts.push(svg('rect', { class: 'lbl-mark', x: x + bw / 2 - 11, y: H - 22, width: 22, height: 17, rx: 5 }));
+    if (marked || i % step === (rows.length - 1) % step) parts.push(svg('text', { x: x + bw / 2, y: H - 9, 'text-anchor': 'middle', class: (strong && strong(d)) || marked ? 'on' : '' }, name(d)));
   });
   const best = rows.reduce((a, b2) => (value(b2) > value(a) ? b2 : a), rows[0]);
   if (value(best) > 0) {
@@ -652,7 +731,8 @@ function barChart({ id, label, rows, value, name, tipText, strong, faint, onPick
       svg('text', { class: 'avg-t', x: L + 6, y: y(avg) - 5, 'text-anchor': 'start' }, avgText));
   }
   return el('div', { class: 'chart', id },
-    svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': label }, parts),
+    svg('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': label },
+      svg('defs', null, svg('linearGradient', { id: 'barGrad', x1: 0, y1: 0, x2: 0, y2: 1 }, svg('stop', { offset: 0, 'stop-color': '#3bb2ff' }), svg('stop', { offset: 1, 'stop-color': '#1f5fd0' }))), parts),
     el('details', { class: 'tableview' }, el('summary', null, 'Показать таблицей'),
       el('table', null, el('tbody', null, rows.map((d) => el('tr', null, el('td', null, name(d)), el('td', { class: 'num' }, tipText(d))))))));
 }
@@ -661,10 +741,10 @@ function hbars(rows, id, total) {
   const max = Math.max(...rows.map((r) => r.liters));
   return el('div', { class: 'hbars', id }, rows.map((r) => {
     const share = total ? Math.round(r.liters / total * 100) : null;
-    const track = el('div', { class: 'track', tabindex: 0 }, el('div', { class: 'fill', style: `width:${Math.max(1, r.liters / max * 62)}%` }),
-      el('span', { class: 'val' }, short(r.liters) + ' л', share !== null ? el('small', null, ' ' + share + ' %') : null));
+    const track = el('div', { class: 'track', tabindex: 0 }, el('div', { class: 'fill', style: `width:${Math.max(1, r.liters / max * 100)}%` }));
     tip(track, `${r.name}: ${liters(r.liters)}, выгрузок: ${r.count}`);
-    return [el('div', { class: 'name', title: r.name }, r.name), track];
+    return [el('div', { class: 'name', title: r.name }, r.name), el('span', { class: 'val' }, fmt(Math.round(r.liters)) + ' л'),
+      el('small', { class: 'pct' }, share !== null ? share + '%' : ''), track];
   }));
 }
 // Доли одного целого: одна полоса из частей, подписи под ней (цвет — только у метки, текст обычный)
@@ -691,49 +771,72 @@ async function renderHome() {
   const delta = d.prev.liters ? Math.round((d.total.liters - d.prev.liters) / d.prev.liters * 100) : null;
   const filled = d.days.filter((x) => !x.future);
   const avg = filled.length ? d.total.liters / filled.length : 0;
-  const tile = (k, v, sub, to, alert) => el(to ? 'button' : 'div', { class: 'tile' + (alert ? ' alert' : ''), onclick: to ? go(to) : null },
-    el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), el('div', { class: 's' }, sub));
-  const prevLabel = d.current ? `к 1–${d.upto} ${MON[Number(d.prev.month.slice(5, 7)) - 1]}.` : 'к ' + monthName(d.prev.month);
+  const tile = (k, v, sub, to, alert, icon) => el(to ? 'button' : 'div', { class: 'tile' + (alert ? ' alert' : ''), onclick: to ? go(to) : null },
+    el('div', { class: 'k' }, icon ? navIcon(icon, 'hi') : null, k), el('div', { class: 'v' }, v), el('div', { class: 's' }, sub));
+  const MON_TO = ['январю', 'февралю', 'марту', 'апрелю', 'маю', 'июню', 'июлю', 'августу', 'сентябрю', 'октябрю', 'ноябрю', 'декабрю'];
+  const prevLabel = d.current ? `к 1–${d.upto} ${MON[Number(d.prev.month.slice(5, 7)) - 1]}.` : 'к ' + MON_TO[Number(d.prev.month.slice(5, 7)) - 1];
   const monthIdx = d.months.findIndex((x) => x.month === d.month);
+  const lastDay = `${d.month}-${String(d.days_in).padStart(2, '0')}`;
+  const exportXlsx = async () => {
+    const resp = await api(`/api/logist/report.xlsx?from=${d.month}-01&to=${lastDay}`);
+    const url = URL.createObjectURL(await resp.blob());
+    const a = el('a', { href: url, download: `vygruzki_${d.month}.xlsx` });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  };
+  const cs = d.client_stats || {}, ds = d.driver_stats;
+  const newDelta = cs.new - cs.new_prev;
+  const statRow = (k, v, extra) => el('div', { class: 'srow' }, el('span', null, k), el('b', null, fmt(v)), extra || el('span'));
+  const sunday = (x) => new Date(x.day + 'T12:00').getDay() === 0;
+  const cardH = (icon, title, right) => el('div', { class: 'card-h' }, el('h2', null, navIcon(icon, 'hi'), title), right || null);
   return el('div', null,
     el('div', { class: 'dash-head' },
       el('div', { class: 'month-switch' },
         el('button', { id: 'm-prev', 'aria-label': 'Предыдущий месяц', onclick: () => toMonth(shiftMonth(d.month, -1)) }, '‹'),
         el('b', { id: 'm-title' }, monthTitle(d.month)),
         el('button', { id: 'm-next', 'aria-label': 'Следующий месяц', disabled: d.month >= thisMonth, onclick: () => toMonth(shiftMonth(d.month, 1)) }, '›')),
-      d.month !== thisMonth ? el('button', { onclick: () => toMonth(null) }, 'Текущий месяц') : null),
+      d.month !== thisMonth ? el('button', { onclick: () => toMonth(null) }, 'Текущий месяц') : null,
+      el('span', { class: 'grow' }),
+      el('button', { id: 'dash-export', onclick: () => exportXlsx().catch((err) => confirmBox(err.message, 'Понятно', async () => {})) }, navIcon('download', 'bi'), 'Экспорт в Excel'),
+      el('button', { id: 'dash-refresh', onclick: () => render() }, navIcon('refresh', 'bi'), 'Обновить')),
     el('div', { class: 'dash-hero' },
       el('div', { class: 'card hero-main' },
-        el('div', { class: 'k' }, 'Продано за ' + monthName(d.month)),
-        el('div', { class: 'big', id: 'hero-liters' }, fmt(Math.round(d.total.liters)), el('span', null, ' л')),
-        el('div', { class: 'hero-sub' },
-          delta === null ? el('span', { class: 'delta' }, 'в прошлом месяце продаж не было')
-            : el('span', { class: 'delta ' + (delta >= 0 ? 'up' : 'down'), id: 'hero-delta' }, (delta >= 0 ? '▲ +' : '▼ ') + delta + ' % ', el('small', null, prevLabel + ' (' + short(d.prev.liters) + ' л)'))),
+        el('div', { class: 'k' }, navIcon('drop', 'hi'), 'Продано за ' + monthName(d.month)),
+        el('div', { class: 'hero-row' }, el('div', { class: 'big', id: 'hero-liters' }, fmt(Math.round(d.total.liters)), el('span', null, ' л')),
+          delta === null ? null : el('span', { class: 'delta ' + (delta >= 0 ? 'up' : 'down'), id: 'hero-delta' }, (delta >= 0 ? '+' : '') + delta + ' % ', el('small', null, prevLabel))),
+        el('div', { class: 'hero-sub' }, el('span', { class: 'prevchip' }, delta === null ? 'в прошлом месяце продаж не было' : (d.current ? 'за те же дни прошлого месяца: ' : 'в прошлом месяце: ') + fmt(Math.round(d.prev.liters)) + ' л')),
         el('div', { class: 'hero-stats' },
-          el('div', null, el('b', null, fmt(d.total.count)), el('span', null, 'выгрузок')),
-          el('div', null, el('b', null, fmt(d.total.clients)), el('span', null, 'клиентов')),
-          el('div', null, el('b', null, short(avg)), el('span', null, 'л в среднем за день')))),
+          el('div', null, navIcon('truck', 'hi'), el('b', null, fmt(d.total.count)), el('span', null, 'выгрузок')),
+          el('div', null, navIcon('users', 'hi'), el('b', null, fmt(d.total.clients)), el('span', null, 'клиентов')),
+          el('div', null, navIcon('bars', 'hi'), el('b', null, short(avg) + ' л'), el('span', null, 'в среднем за день')))),
       el('div', { class: 'tiles', id: 'tiles' },
-        tile('Сегодня', short(d.today.liters) + ' л', 'выгрузок: ' + d.today.count, 'report'),
-        d.orders ? tile('Заказы на сегодня', d.orders.new + d.orders.done + d.orders.failed, `выполнено ${d.orders.done}, у водителей ${d.orders.new}` + (d.orders.failed ? `, не выполнено ${d.orders.failed}` : ''), 'orders', d.orders.failed > 0) : null,
-        d.on_road !== null ? tile('Машин в рейсе', d.on_road, 'уехали с базы и не вернулись', 'map') : null,
-        tile('Ждут счёта', d.invoices, 'выгрузок у юрлиц', 'notices', d.invoices > 0),
-        tile('Не оплачено', d.unpaid, 'выгрузок у частных лиц', 'notices', d.unpaid > 0))),
+        tile('Сегодня', short(d.today.liters) + ' л', 'выгрузок: ' + d.today.count, 'report', false, 'truck'),
+        d.orders ? tile('Заказы на сегодня', d.orders.new + d.orders.done + d.orders.failed, `выполнено ${d.orders.done}, у водителей ${d.orders.new}` + (d.orders.failed ? `, не выполнено ${d.orders.failed}` : ''), 'orders', d.orders.failed > 0, 'clip') : null,
+        d.on_road !== null ? tile('Машин в рейсе', d.on_road, 'уехали с базы и не вернулись', 'map', false, 'truck') : null,
+        tile('Ждут счёта', d.invoices, 'выгрузок у юрлиц', 'notices', d.invoices > 0, 'doc'),
+        tile('Не оплачено', d.unpaid, 'выгрузок у частных лиц', 'notices', d.unpaid > 0, 'coins'))),
     el('div', { class: 'dash' },
-      el('div', { class: 'card wide' }, el('div', { class: 'card-h' }, el('h2', null, 'Продажи по дням, литров'), el('small', null, monthTitle(d.month))),
+      el('div', { class: 'card wide' }, cardH('bars', 'Продажи по дням, литров', el('small', null, monthTitle(d.month))),
         barChart({ id: 'chart-days', label: 'Продажи по дням месяца', rows: d.days, value: (x) => x.liters, name: (x) => String(Number(x.day.slice(8))),
-          faint: (x) => x.future, tipText: (x) => `${dm(x.day)}: ${liters(x.liters)}, выгрузок: ${x.count}`,
+          faint: (x) => x.future, tipText: (x) => `${dm(x.day)}: ${liters(x.liters)}, выгрузок: ${x.count}`, mark: sunday,
           avg, avgText: 'в среднем ' + short(avg) + ' л' })),
-      el('div', { class: 'card wide' }, el('div', { class: 'card-h' }, el('h2', null, 'Продажи по месяцам, литров'), el('small', null, 'нажмите на месяц, чтобы открыть его')),
+      el('div', { class: 'card' }, cardH('users', 'Кому продали'), hbars(d.clients, 'chart-clients', d.total.liters)),
+      el('div', { class: 'card', id: 'client-stats' }, cardH('users', 'Клиенты', el('small', null, 'Всего: ' + fmt(cs.total || 0))),
+        el('div', { class: 'srows' },
+          statRow('Новые', cs.new || 0, cs.new_prev !== undefined && newDelta ? el('span', { class: 'chip ' + (newDelta > 0 ? 'up' : 'down') }, (newDelta > 0 ? '+' : '') + newDelta + ' к прошлому месяцу') : el('span')),
+          statRow('Активные (брали газ в этом месяце)', cs.active || 0),
+          statRow('Неактивные (больше 30 дней без газа)', cs.inactive || 0)),
+        splitBar(d.split, 'chart-split'),
+        d.pay && (d.pay.yes + d.pay.no) ? el('p', { class: 'pay-line' }, `Частные лица: оплачено ${d.pay.yes}, не оплачено `, el('b', { class: d.pay.no ? 'bad' : '' }, d.pay.no), ' выгрузок') : null),
+      d.managers ? el('div', { class: 'card' }, cardH('brief', 'Менеджеры'), hbars(d.managers, 'chart-managers', d.total.liters)) : null,
+      el('div', { class: 'card' }, cardH('user', 'Водители', ds ? el('small', null, 'Всего: ' + fmt(ds.total)) : null),
+        ds ? el('div', { class: 'srows', id: 'driver-stats' }, statRow('Выполнили выгрузки', ds.worked), statRow('Без выгрузок', ds.idle)) : null,
+        hbars(d.drivers, 'chart-drivers', d.total.liters)),
+      el('div', { class: 'card wide' }, cardH('bars', 'Продажи по месяцам, литров', el('small', null, 'нажмите на месяц, чтобы открыть его')),
         barChart({ id: 'chart-months', label: 'Продажи по месяцам за год', rows: d.months, value: (x) => x.liters,
           name: (x) => MON[Number(x.month.slice(5, 7)) - 1] + (x.month.endsWith('-01') || x === d.months[0] ? ' ' + x.month.slice(2, 4) : ''),
           strong: (x) => x.month === d.month, tipText: (x) => `${monthTitle(x.month)}: ${liters(x.liters)}, выгрузок: ${x.count}`,
-          onPick: (x) => toMonth(x.month) })),
-      el('div', { class: 'card' }, el('h2', null, 'Кому продали'), splitBar(d.split, 'chart-split'),
-        d.pay && (d.pay.yes + d.pay.no) ? el('p', { class: 'pay-line' }, `Частные лица: оплачено ${d.pay.yes}, не оплачено `, el('b', { class: d.pay.no ? 'bad' : '' }, d.pay.no), ' выгрузок') : null),
-      el('div', { class: 'card' }, el('h2', null, 'Клиенты'), hbars(d.clients, 'chart-clients', d.total.liters)),
-      d.managers ? el('div', { class: 'card' }, el('h2', null, 'Менеджеры'), hbars(d.managers, 'chart-managers', d.total.liters)) : null,
-      el('div', { class: 'card' }, el('h2', null, 'Водители'), hbars(d.drivers, 'chart-drivers', d.total.liters))));
+          onPick: (x) => toMonth(x.month) }))));
 }
 
 // ----- приложение водителя (Google Play) -----
@@ -967,6 +1070,11 @@ const NAV_ICONS = {
   clients: 'M4 21V5l8-3 8 3v16M9 21v-5h6v5M8 9h.01M12 9h.01M16 9h.01M8 13h.01M12 13h.01M16 13h.01', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-4.3-4.3',
   plus: 'M12 5v14M5 12h14', gauge: 'M12 14l4-4M4 18a9 9 0 1 1 16 0', swap: 'M7 7h11l-3-3M17 17H6l3 3', sliders: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4',
   pin: 'M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z',
+  doc: 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7', clip: 'M9 4h6v3H9zM7 5.5H5v15h14v-15h-2M9 12l2 2 4-4',
+  coins: 'M12 9c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6',
+  alert: 'M12 3 2 20h20zM12 10v4M12 17h.01', download: 'M12 4v11M7 10l5 5 5-5M4 20h16', refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
+  users: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.3 3.3 0 0 1 0 6.4M18 14a5.8 5.8 0 0 1 3.5 6',
+  bars: 'M4 20V10M10 20V4M16 20v-7M2 20h20', brief: 'M3 8h18v12H3zM8 8V5h8v3M3 13h18', arrowup: 'M7 17 17 7M9 7h8v8',
   truck: 'M2 7h11v9H2zM13 10h4l3 3v3h-7M6 19a1.8 1.8 0 1 0 0-3.6A1.8 1.8 0 0 0 6 19zM17 19a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z',
   drop: 'M12 3s6 6.4 6 11a6 6 0 0 1-12 0c0-4.6 6-11 6-11z', thermo: 'M10 13.5V5a2 2 0 1 1 4 0v8.5a4 4 0 1 1-4 0z', percent: 'M19 5 5 19M7 9a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
   cube: 'M12 3 20 7.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', chevron: 'M6 9l6 6 6-6', filter: 'M3 5h18l-7 8v6l-4-2v-4z',

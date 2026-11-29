@@ -762,5 +762,16 @@ def test_new_driver_app_and_dispatcher(env, tmp_path):
         expect(mobile.locator("#board")).to_be_visible()
         assert mobile.evaluate("document.documentElement.scrollWidth") <= 390
         mobile.screenshot(path=SHOTS / "cab-dispatch-phone.png")
+        # телефон: на главной разделы раскрыты плитками, на остальных — свёрнуты, раскрываются кнопкой
+        expect(mobile.locator("nav [data-tab=map]")).to_be_hidden()
+        mobile.click("nav .m-more")
+        mobile.click("nav [data-tab=bases]")
+        expect(mobile.locator("#base-now")).to_be_visible()
+        assert mobile.evaluate("document.documentElement.scrollWidth") <= 390
+        mobile.click("nav [data-tab=today]")
+        expect(mobile.locator("nav [data-tab=map]")).to_be_visible()
+        expect(mobile.locator("#today-free")).to_be_visible()
+        assert mobile.evaluate("document.documentElement.scrollWidth") <= 390
+        mobile.screenshot(path=SHOTS / "cab-today-phone.png", full_page=True)
         browser.close()
     assert errors == []
