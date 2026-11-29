@@ -287,7 +287,7 @@ def test_amocrm_requests_in_browser(env):
         expect(page.locator("#req-total")).to_have_text("9\xa0500")
         expect(page.locator(".req-days button")).to_have_count(2)
         row = page.locator("tr[data-lead='70000101']")
-        expect(row).to_contain_text("Водитель не назначен")
+        expect(row).to_contain_text("Не назначен")
         row.locator("select").select_option(label="Иванов Сергей")
         expect(page.locator("tr[data-lead='70000101']")).to_contain_text("У водителя в приложении")
         expect(page.locator("tr[data-lead='70000101'] select")).to_have_value("1")
