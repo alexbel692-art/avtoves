@@ -109,6 +109,37 @@ button.tile:hover { border-color:var(--accent); }
 .split-legend small { text-align:right; }
 .pay-line { margin:14px 0 0; padding-top:10px; border-top:1px solid var(--line); font-size:14px; }
 .dash .wide { grid-column:1 / -1; }
+/* ---- общие: поле даты, справка, дозаправки, взвешивания */
+.page-ctl { align-items:flex-end; gap:16px; }
+.page-ctl label.dp { font-size:15px; } .page-ctl .datepill input { min-height:44px; font-size:16px; font-weight:700; }
+.page-ctl > button { min-height:48px; padding:6px 20px; font-size:16px; border-radius:10px; }
+.page-ctl > button svg.bi { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; vertical-align:-5px; margin-right:8px; }
+.info-card { display:flex; gap:14px; align-items:center; padding:14px 20px; margin-bottom:16px; }
+.info-card svg.ii { width:26px; height:26px; flex:none; fill:none; stroke:var(--muted); stroke-width:1.8; }
+.info-card p { margin:0; font-size:15px; }
+.rf-kpi { display:inline-grid; grid-template-columns:1fr 1fr; padding:0; margin-bottom:16px; min-width:min(580px,100%); border-color:#2f6fd0; box-shadow:0 0 0 1px rgba(47,128,237,.3), 0 10px 30px rgba(47,128,237,.18); }
+html.dark .rf-kpi { background:linear-gradient(180deg,#123166,#0c2147); }
+.rf-kpi > div { display:flex; gap:18px; align-items:center; padding:16px 26px; } .rf-kpi > div + div { border-left:1px solid rgba(255,255,255,.12); }
+.rf-kpi svg.ki { width:46px; height:46px; flex:none; fill:none; stroke:#3b8cff; stroke-width:1.7; stroke-linejoin:round; }
+.rf-kpi .v { font-size:36px; font-weight:800; line-height:1.1; } .rf-kpi .v small { font-size:22px; } .rf-kpi .k { font-size:16px; color:var(--muted); }
+.card-h h2 svg.hi { width:22px; height:22px; color:var(--ink); }
+.st-list { display:grid; gap:8px; }
+.st-item { display:flex; align-items:center; gap:16px; padding:10px 14px; border:1px solid var(--line); border-radius:12px; background:rgba(127,150,180,.06); }
+.st-item > div { flex:1; min-width:0; } .st-item b { display:block; font-size:16px; } .st-item small { display:block; color:var(--muted); font-size:14px; }
+.st-item svg.si2 { width:28px; height:28px; flex:none; fill:none; stroke:#8db7ff; stroke-width:1.8; }
+.st-item.off { opacity:.6; }
+.st-item button, .w-card .ph-btn { border-radius:10px; white-space:nowrap; font-weight:700; }
+.st-item button svg.bi, .w-card .ph-btn svg.bi { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2; vertical-align:-4px; margin-right:8px; }
+.empty-state.small { padding:24px 10px 32px; } .empty-state.small p { margin:12px 0 0; font-size:17px; }
+.w-card { border-radius:14px; }
+.w-card th { font-weight:600; font-size:13px; padding:12px 10px; white-space:normal; line-height:1.2; } .w-card td { padding:12px 10px; vertical-align:middle; }
+.w-card .badge { white-space:nowrap; } .w-card td:first-child .cell-i { white-space:normal; max-width:120px; }
+.thi svg.ri { flex:none; }
+.w-card td.gas-cell { white-space:normal; } .w-card td.gas-cell small { display:inline-block; max-width:130px; line-height:1.25; }
+.w-card td.lpg-cell { min-width:90px; }
+.thi { display:inline-flex; align-items:center; gap:8px; } .w-card th.num .thi { justify-content:flex-end; }
+.cell-i { display:inline-flex; align-items:center; gap:10px; } .cell-i svg.ri { width:20px; height:20px; color:var(--muted); }
+.w-card td.w-kg { font-size:20px; font-weight:800; }
 /* ---- выгрузки */
 .rep-filter { align-items:flex-end; gap:14px; margin-bottom:16px; padding:14px 18px; }
 .rep-filter label { font-size:14px; }
@@ -1114,15 +1145,19 @@ async function renderReport() {
           el('button', { class: 'outline', onclick: pickFrom }, navIcon('cal', 'bi'), 'Выбрать другой период'))));
 }
 let repBreak = null;
+// поле даты с подписью и значком календаря
+const datePill = (title, value, onchange, id) => el('label', { class: 'dp' }, title, el('span', { class: 'datepill' }, navIcon('cal', 'ri'),
+  el('input', { type: 'date', id, value, onchange })));
+const infoCard = (text, id) => el('div', { class: 'card info-card', id }, navIcon('info', 'ii'), el('p', null, text));
 // картинка для пустого списка: газовоз контуром
-function emptyTruck() {
+function emptyTruck(drop) {
   const NS = 'http://www.w3.org/2000/svg';
   const svgEl = document.createElementNS(NS, 'svg');
   svgEl.setAttribute('viewBox', '0 0 180 110'); svgEl.setAttribute('class', 'empty-art'); svgEl.setAttribute('aria-hidden', 'true');
   const pth = (d, cls) => { const n = document.createElementNS(NS, 'path'); n.setAttribute('d', d); if (cls) n.setAttribute('class', cls); svgEl.append(n); };
   pth('M14 84V56l10-16h22v44M24 44h18v12H18M46 50h6M52 40h90a16 16 0 0 1 0 32H52zM46 84h112M60 72v12M128 72v12');
   pth('M30 92a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM98 92a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM120 92a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM150 84h12v6');
-  pth('M150 20l-6 10M164 26l-10 7M168 42h-12', 'spark');
+  if (drop) pth('M97 46s-7 8-7 12a7 7 0 0 0 14 0c0-4-7-12-7-12z', 'spark'); else pth('M150 20l-6 10M164 26l-10 7M168 42h-12', 'spark');
   return svgEl;
 }
 
@@ -1195,6 +1230,9 @@ const NAV_ICONS = {
   phone: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z',
   layers: 'M12 3 2 8l10 5 10-5zM2 13l10 5 10-5M2 17.5l10 5 10-5', chat: 'M4 5h16v11H9l-5 4z', ext: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   cal: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', mpin: 'M12 22s-7-6.4-7-12a7 7 0 0 1 14 0c0 5.6-7 12-7 12zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  pencil: 'M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4', image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3z',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3 2', wifi: 'M2 8.5a15 15 0 0 1 20 0M5 12a10 10 0 0 1 14 0M8.5 15.5a5 5 0 0 1 7 0M12 19h.01',
+  plusc: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 8v8M8 12h8', camera: 'M4 7h4l2-3h4l2 3h4v12H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   wheel: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM3.5 10.5l6.6 1M13.9 11.5l6.6-1M12 14v7',
   trailer: 'M2 6h17v9H2zM19 12h3M6 18a1.8 1.8 0 1 0 0-3.6A1.8 1.8 0 0 0 6 18zM12 18a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z',
   doc: 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7', clip: 'M9 4h6v3H9zM7 5.5H5v15h14v-15h-2M9 12l2 2 4-4',
@@ -1646,20 +1684,23 @@ async function renderWeighings() {
       el('div', { class: 'row-end' }, el('button', { class: 'primary' }, 'Закрыть'))));
     dlg.showModal();
   };
+  const th = (icon, t, cls) => el('th', { class: cls || null }, el('span', { class: 'thi' }, navIcon(icon, 'ri'), t));
   return el('div', null,
-    el('div', { class: 'controls' },
-      el('label', null, 'С даты', el('input', { type: 'date', value: weighFilter.from, onchange: set('from') })),
-      el('label', null, 'По дату', el('input', { type: 'date', value: weighFilter.to, onchange: set('to') }))),
-    rows.length ? el('div', { class: 'scroll' }, el('table', { id: 'weighings' },
-      el('thead', null, el('tr', null, ['Время', 'Машина', 'Что', 'Водитель'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Вес, кг'), el('th', { class: 'num' }, 'Топливо по ДУТ, л'), el('th', { class: 'num' }, 'Газ по весам'), el('th', null, 'Датчики СУГ'), el('th', null, 'Фото'))),
-      el('tbody', null, rows.map((w) => el('tr', null, el('td', null, when(w.ts)), el('td', null, w.plate + (w.trailer ? ' + ' + w.trailer : '')),
-        el('td', null, { arrival: 'Приехал на базу', departure: 'Уехал с базы' }[w.kind] || 'Взвешивание'), el('td', null, w.driver || (w.source === 'driver' ? '' : 'оператор')),
-        el('td', { class: 'num' }, fmt(w.weight)),
-        el('td', { class: 'num' }, w.fuel !== null && w.fuel !== undefined ? fmt(w.fuel) : el('small', null, w.fuel_note)),
+    el('div', { class: 'controls page-ctl' },
+      datePill('С даты', weighFilter.from, set('from')), datePill('По дату', weighFilter.to, set('to'))),
+    rows.length ? el('div', { class: 'scroll w-card' }, el('table', { id: 'weighings' },
+      el('thead', null, el('tr', null, th('clock', 'Время'), th('truck', 'Машина'), th('layers', 'Что'), th('user', 'Водитель'), th('weighings', 'Вес, кг', 'num'),
+        th('refuels', 'Топливо по ДУТ, л', 'num'), th('drop', 'Газ по весам', 'num'), th('wifi', 'Датчики СУГ'), th('camera', 'Фото'))),
+      el('tbody', null, rows.map((w) => el('tr', null, el('td', null, el('span', { class: 'cell-i' }, navIcon('cal', 'ri'), when(w.ts))),
+        el('td', null, el('span', { class: 'cell-i' }, navIcon('truck', 'ri'), w.plate ? w.plate + (w.trailer ? ' + ' + w.trailer : '') : '—')),
+        el('td', null, el('span', { class: 'badge ' + ({ arrival: 'b-here', departure: 'b-go' }[w.kind] || 'b-app') }, { arrival: 'Приехал на базу', departure: 'Уехал с базы' }[w.kind] || 'Взвешивание')),
+        el('td', null, w.driver || (w.source === 'driver' ? '' : 'оператор')),
+        el('td', { class: 'num w-kg' }, fmt(w.weight)),
+        el('td', { class: 'num' }, w.fuel !== null && w.fuel !== undefined ? fmt(w.fuel) : el('small', { title: w.fuel_note || null }, w.fuel_note || '—')),
         el('td', { class: 'num gas-cell' }, w.gas ? [fmt(w.gas.l) + ' л', el('br'), el('small', null, fmt(w.gas.kg) + ' кг' + (w.gas.fuel_counted ? ', без топлива' : ', топливо не учтено'))] : el('small', null, 'нет тары')),
         el('td', { class: 'lpg-cell' }, w.lpg_pct !== null && w.lpg_pct !== undefined ? [el('b', { class: 'lpg-pct' }, fmt(w.lpg_pct) + ' %'), el('br')] : null, w.lpg.length ? w.lpg.map((x, i) => [i ? el('br') : null, (x.src === 'прицеп' ? 'Бочка: ' : '') + x.name + ': ', el('b', null, sensorValue(x))]) : el('small', null, '—')),
-        el('td', null, w.photos.length ? el('button', { onclick: () => showPhotos(w) }, 'Смотреть (' + w.photos.length + ')') : el('span', { class: 'bad' }, 'нет фото')))))))
-      : el('p', { class: 'empty' }, 'За эти дни взвешиваний нет.'));
+        el('td', null, w.photos.length ? el('button', { class: 'ph-btn', onclick: () => showPhotos(w) }, navIcon('image', 'bi'), 'Смотреть (' + w.photos.length + ')') : el('span', { class: 'bad' }, 'нет фото')))))))
+      : el('div', { class: 'card' }, el('div', { class: 'empty-state' }, emptyTruck(), el('h3', null, 'Взвешиваний нет'), el('p', null, 'За эти дни машины на весы не заезжали. Выберите другие даты.'))));
 }
 
 // ----- карта -----
@@ -2056,26 +2097,29 @@ async function renderRefuels() {
   ].concat(st ? [{ name: 'active', label: 'Показывать водителям', value: st.active ? '1' : '0', options: [{ value: '1', label: 'Да' }, { value: '0', label: 'Нет' }] }] : []),
   st ? 'Сохранить' : 'Добавить', (v) => api('/api/logist/stations', 'POST', { id: st ? st.id : undefined, name: v.name, address: v.address, active: st ? v.active === '1' : true }));
   return el('div', null,
-    el('div', { class: 'controls' },
-      el('label', null, 'С даты', el('input', { type: 'date', value: refuelFilter.from, onchange: set('from') })),
-      el('label', null, 'По дату', el('input', { type: 'date', value: refuelFilter.to, onchange: set('to') })),
-      el('button', { class: 'primary', id: 'add-station', onclick: () => editStation(null) }, 'Добавить точку заправки')),
-    el('p', { class: 'note' }, 'Водитель отмечает в приложении, сколько газа долил в цистерну в пути: точка и литры. Долитый газ учитывается в остатке цистерны и в сверке с весами: отвезено = при выезде + долито − при возврате.'),
-    el('p', { class: 'figures' }, el('b', { id: 'rf-total' }, fmt(r.total)), ' л газа долито, дозаправок: ', r.refuels.length),
-    el('div', { class: 'columns' },
-      el('div', null, el('h2', null, 'По дням'), r.days.length ? el('table', { id: 'rf-days' },
-        el('thead', null, el('tr', null, el('th', null, 'День'), el('th', { class: 'num' }, 'Литры'), el('th', null, 'Водители'))),
-        el('tbody', null, r.days.map((d) => el('tr', null, el('td', null, d.day.split('-').reverse().join('.')), el('td', { class: 'num' }, fmt(d.liters) + ` (${d.count})`),
-          el('td', null, Object.entries(d.drivers).map(([n, l]) => n + ': ' + fmt(l) + ' л').join('; '))))))
-        : el('p', { class: 'empty' }, 'За период дозаправок нет.')),
-      el('div', null, el('h2', null, 'Точки заправки'), stations.length ? el('table', { id: 'stations' },
-        el('tbody', null, stations.map((st) => el('tr', { class: st.active ? null : 'off' }, el('td', null, el('b', null, st.name), st.address ? el('div', null, el('small', null, st.address)) : null),
-          el('td', null, el('button', { onclick: () => editStation(st) }, 'Изменить'))))))
-        : el('p', { class: 'empty' }, 'Добавьте точки, где водители могут дозаправить цистерну газом.'))),
-    r.refuels.length ? el('section', null, el('h2', null, 'Дозаправки'), el('div', { class: 'scroll' }, el('table', { id: 'refuels' },
+    el('div', { class: 'controls page-ctl' },
+      datePill('С даты', refuelFilter.from, set('from')), datePill('По дату', refuelFilter.to, set('to')),
+      el('button', { class: 'primary', id: 'add-station', onclick: () => editStation(null) }, navIcon('plusc', 'bi'), 'Добавить точку заправки')),
+    infoCard('Водитель отмечает в приложении, сколько газа долил в цистерну в пути: точка и литры. Долитый газ учитывается в остатке цистерны и в сверке с весами: отвезено = при выезде + долито − при возврате.'),
+    el('div', { class: 'card rf-kpi' },
+      el('div', null, navIcon('refuels', 'ki'), el('div', null, el('div', { class: 'v' }, el('b', { id: 'rf-total' }, fmt(r.total)), el('small', null, ' л')), el('div', { class: 'k' }, 'газа долито'))),
+      el('div', null, navIcon('layers', 'ki'), el('div', null, el('div', { class: 'v', id: 'rf-count' }, fmt(r.refuels.length)), el('div', { class: 'k' }, 'дозаправок')))),
+    el('div', { class: 'cards2' },
+      el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, navIcon('cal', 'hi'), 'По дням')),
+        r.days.length ? el('div', { class: 'scroll' }, el('table', { id: 'rf-days' },
+          el('thead', null, el('tr', null, el('th', null, 'День'), el('th', { class: 'num' }, 'Литры'), el('th', null, 'Водители'))),
+          el('tbody', null, r.days.map((d) => el('tr', null, el('td', null, d.day.split('-').reverse().join('.')), el('td', { class: 'num' }, el('b', null, fmt(d.liters)), ` (${d.count})`),
+            el('td', null, Object.entries(d.drivers).map(([n, l]) => n + ': ' + fmt(l) + ' л').join('; ')))))))
+          : el('div', { class: 'empty-state small' }, emptyTruck(true), el('p', null, 'За период дозаправок нет.'))),
+      el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, navIcon('mpin', 'hi'), 'Точки заправки')),
+        stations.length ? el('div', { class: 'st-list', id: 'stations' }, stations.map((st) => el('div', { class: 'st-item' + (st.active ? '' : ' off') },
+          navIcon('refuels', 'si2'), el('div', null, el('b', null, st.name), st.address ? el('small', null, st.address) : null, st.active ? null : el('small', { class: 'bad' }, 'скрыта от водителей')),
+          el('button', { onclick: () => editStation(st) }, navIcon('pencil', 'bi'), 'Изменить'))))
+          : el('p', { class: 'empty' }, 'Добавьте точки, где водители могут дозаправить цистерну газом.'))),
+    r.refuels.length ? el('section', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, navIcon('refuels', 'hi'), 'Дозаправки')), el('div', { class: 'scroll' }, el('table', { id: 'refuels' },
       el('thead', null, el('tr', null, ['Время', 'Водитель', 'Машина', 'Точка'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Газа, л'), ['Комментарий', ''].map((t) => el('th', null, t)))),
       el('tbody', null, r.refuels.map((x) => el('tr', null, el('td', null, when(x.ts)), el('td', null, x.driver), el('td', null, x.plate), el('td', null, x.station),
-        el('td', { class: 'num' }, fmt(x.liters)), el('td', null, x.comment),
+        el('td', { class: 'num' }, el('b', null, fmt(x.liters))), el('td', null, x.comment),
         el('td', null, el('button', { onclick: () => confirmBox(`Удалить дозаправку: ${x.driver}, ${fmt(x.liters)} л газа?`, 'Удалить', () => api('/api/logist/refuels/' + encodeURIComponent(x.id), 'DELETE')) }, 'Удалить')))))))) : null);
 }
 

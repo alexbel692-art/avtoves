@@ -497,6 +497,7 @@ def test_driver_app_and_logist_cabinet_in_browser(env):
         desk.screenshot(path=SHOTS / "orders-desk.png")
         desk.click("nav [data-tab=weighings]")
         expect(desk.locator("#weighings tbody tr")).to_have_count(2)
+        desk.screenshot(path=SHOTS / "weighings.png")
         desk.click("nav [data-tab=report]")
         expect(desk.locator("#r-total")).to_have_text(f"25{nb}500,5")
         with desk.expect_download() as dl:
@@ -1456,6 +1457,18 @@ def test_lpg_percent_at_unload_and_refuels(env):
         expect(page.locator("#refuel-total")).to_have_text("8\xa0500" if same_day else "3\xa0500")
         expect(page.locator(".trip.lpg, .meta.lpg").first).to_contain_text("20 %")
         page.screenshot(path=SHOTS / "app-day-refuel.png", full_page=True)
+        # В кабинете: итог дозаправок, точки заправки карточками
+        desk = browser.new_page(viewport={"width": 1366, "height": 900})
+        desk.on("pageerror", lambda e: errors.append(str(e)))
+        desk.goto(public + "/logist")
+        desk.fill("#l-login", "olga")
+        desk.fill("#l-pass", "parol-logista")
+        desk.click("#l-enter")
+        desk.click("nav [data-tab=refuels]")
+        expect(desk.locator("#rf-total")).not_to_have_text("0")
+        expect(desk.locator("#stations .st-item")).to_have_count(2)
+        expect(desk.locator("#refuels")).to_contain_text("3\xa0500")
+        desk.screenshot(path=SHOTS / "refuels.png", full_page=True)
         browser.close()
     assert errors == []
     assert ctx.db.q("SELECT liters, station FROM refuels WHERE liters=3500")[0]["station"] == "АГЗС Газпром, Минское ш. 45 км"
