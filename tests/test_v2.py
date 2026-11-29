@@ -1514,6 +1514,16 @@ def test_gas_stock_on_bases(env):
         page.click("dialog button[type=submit]")
         expect(page.locator(f"[data-base='{ids['Онуфриево']}'] .v")).to_contain_text("105")
         expect(page.locator("#base-moves")).to_contain_text("ТН-119")
+        # объём ёмкостей → процент заполнения на газгольдере
+        page.click("#base-setup")
+        page.fill(f"dialog input[name=cap_{ids['Онуфриево']}]", "210000")
+        page.fill(f"dialog input[name=cap_{ids['Мотяково']}]", "100000")
+        page.click("dialog button[type=submit]")
+        expect(page.locator(f"[data-base='{ids['Онуфриево']}'] svg.tk")).to_have_attribute("aria-label", "заполнено на 50 %")
+        expect(page.locator("#base-total svg.tk text")).to_have_text("47%")
         page.screenshot(path=SHOTS / "bases.png", full_page=True)
+        page.click("nav [data-tab=today]")
+        expect(page.locator("#today-bases .tank-card.total")).to_contain_text("47%")
+        page.screenshot(path=SHOTS / "today.png", full_page=True)
         browser.close()
     assert errors == []

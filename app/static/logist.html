@@ -76,8 +76,8 @@ button.tile:hover { border-color:var(--accent); }
 .month-switch b { min-width:150px; text-align:center; font-size:16px; }
 .month-switch button { border:0; font-size:20px; line-height:1; padding:4px 12px; min-height:34px; }
 .month-switch button:disabled { opacity:.3; cursor:default; }
-.hero { display:grid; grid-template-columns:minmax(300px,1.1fr) 2fr; gap:16px; margin-bottom:16px; align-items:stretch; }
-.hero .tiles { margin:0; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); }
+.dash-hero { display:grid; grid-template-columns:minmax(300px,1.1fr) 2fr; gap:16px; margin-bottom:16px; align-items:stretch; }
+.dash-hero .tiles { margin:0; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); }
 .hero-main { background:linear-gradient(140deg,#16365f 0%,#1d5fbf 100%); color:#fff; border:0; display:flex; flex-direction:column; gap:6px; }
 .hero-main .k { color:#c8dbf5; font-size:14px; }
 .hero-main .big { font-size:44px; font-weight:800; line-height:1.05; font-variant-numeric:tabular-nums; letter-spacing:-.5px; }
@@ -239,20 +239,82 @@ ol.timeline time { display:inline-block; min-width:52px; font-weight:700; font-v
 html.compact th, html.compact td { padding:5px 8px; font-size:13.5px; }
 html.compact main.page { padding:14px 16px 40px; }
 html.compact .tile { padding:9px 12px; } html.compact .tile .v { font-size:20px; }
-/* ---- тёмная тема */
-html.dark { --bg:#0f1418; --paper:#18212a; --ink:#e6ecf1; --muted:#98a6b3; --line:#2c3843; --accent:#5aa2f0; --accent-d:#4a8fdc; --bad:#ff7b72; --ok:#4cc38a; --grid:#2c3843; --series:#5aa2f0; }
-html.dark body { color-scheme:dark; }
-html.dark th, html.dark tbody tr:hover td { background:#1f2a35; }
-html.dark button, html.dark input, html.dark select { background:#1f2a35; color:var(--ink); border-color:#3a4855; }
-html.dark button.primary { background:var(--accent); color:#08111a; }
+/* ---- ночная тема (по умолчанию): тёмно-синяя, как картинка в шапке */
+html.dark { --bg:#081325; --paper:#0d1d35; --ink:#e7eef8; --muted:#8da3c0; --line:#1b3253; --accent:#2f80ed; --accent-d:#1f6fdc; --bad:#ff5d5d; --ok:#2fd27a; --grid:#1b3253; --series:#3b8cff; --side:#061022; --side-ink:#b8c7dc; }
+html.dark body { color-scheme:dark; background:var(--bg); }
+html.dark .card, html.dark .tile, html.dark .scroll, html.dark table, html.dark .base-tile, html.dark .dcol { background:linear-gradient(180deg,#0f2240,#0b1a31); border-color:var(--line); }
+html.dark th { background:#0f2240; color:var(--muted); }
+html.dark tbody tr:hover td { background:#12284a; }
+html.dark button, html.dark input, html.dark select { background:#0d1d35; color:var(--ink); border-color:#28466f; }
+html.dark button:hover { border-color:#4b7bbd; }
+html.dark button.primary { background:var(--accent); border-color:var(--accent); color:#fff; box-shadow:0 0 0 1px rgba(47,128,237,.4), 0 6px 18px rgba(47,128,237,.35); }
+html.dark aside { background:linear-gradient(180deg,#071328,#06101f); border-right:1px solid #12274a; }
 html.dark aside nav button, html.dark aside .who button { background:none; border:0; color:var(--side-ink); }
-html.dark aside nav button[aria-current="page"] { background:var(--accent); color:#08111a; }
-html.dark aside .view-opts button { border:1px solid #2b3a4a; }
-html.dark aside .view-opts button[aria-pressed="true"] { background:#2b3a4a; color:#fff; }
-html.dark .toast-ev { background:#e6ecf1; color:#0f1418; }
-html.dark dialog { background:var(--paper); color:var(--ink); }
-html.dark .load { background:#2c3843; }
+html.dark aside nav button[aria-current="page"] { background:var(--accent); color:#fff; box-shadow:0 4px 14px rgba(47,128,237,.4); }
+html.dark aside .view-opts button { border:1px solid #1d3557; }
+html.dark aside .view-opts button[aria-pressed="true"] { background:#1d3557; color:#fff; }
+html.dark .toast-ev { background:#e7eef8; color:#081325; }
+html.dark dialog { background:var(--paper); color:var(--ink); border:1px solid var(--line); }
+html.dark .load { background:#1b3253; }
 html.dark #requests tr.drv td { background:color-mix(in srgb, var(--drv) 20%, var(--paper)); }
+html.dark .tile.alert { border-color:#7a2430; background:linear-gradient(180deg,#3a1420,#241020); }
+/* ---- логотип, иконки меню, пользователь */
+aside .brand { display:flex; align-items:center; gap:10px; }
+aside .brand img { width:40px; height:auto; flex:none; }
+aside .brand span { display:flex; flex-direction:column; line-height:1.1; }
+aside nav button { display:flex; align-items:center; gap:10px; }
+aside nav svg.ni { width:18px; height:18px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; opacity:.9; }
+aside .search { position:relative; }
+aside .search svg { position:absolute; right:10px; top:9px; width:16px; height:16px; fill:none; stroke:#8697a8; stroke-width:2; }
+aside .user { display:flex; align-items:center; gap:10px; padding:6px 4px !important; }
+aside .user .av { width:36px; height:36px; border-radius:50%; background:var(--accent); color:#fff; font-weight:800; display:flex; align-items:center; justify-content:center; font-size:14px; flex:none; }
+aside .user .nm { display:flex; flex-direction:column; min-width:0; }
+aside .user .nm b { color:#fff; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+aside .user .nm button { padding:0; min-height:0; font-size:12.5px; color:var(--side-ink); }
+/* ---- шапка с картинкой */
+.hero { position:relative; margin:-22px -26px 18px; padding:26px 26px 22px; min-height:150px; display:flex; flex-direction:column; justify-content:flex-end; gap:6px;
+  background:linear-gradient(90deg, var(--bg) 0%, var(--bg) 30%, rgba(8,19,37,.55) 55%, rgba(8,19,37,0) 75%), url(/static/brand/header.jpg) right center / auto 100% no-repeat, #0b1a31; color:#fff; overflow:hidden; }
+.hero::after { content:''; position:absolute; left:0; right:0; bottom:0; height:40px; background:linear-gradient(180deg, rgba(8,19,37,0), var(--bg)); pointer-events:none; }
+.hero h1 { font-size:30px; margin:0; position:relative; z-index:1; text-shadow:0 2px 10px rgba(0,0,0,.4); }
+.hero .note { color:#b8c7dc; margin:0; max-width:min(820px,56%); position:relative; z-index:1; font-size:13.5px; }
+html:not(.dark) .hero { background:linear-gradient(90deg, #0b1a31 0%, #0b1a31 30%, rgba(11,26,49,.55) 55%, rgba(11,26,49,0) 75%), url(/static/brand/header.jpg) right center / auto 100% no-repeat, #0b1a31; }
+html:not(.dark) .hero::after { background:none; }
+/* ---- «Сегодня» и «Базы»: карточки, мини-графики, ёмкости */
+.kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin-bottom:18px; }
+.kpi { position:relative; background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:12px 16px; text-align:left; font-weight:400; min-height:0; display:flex; justify-content:space-between; align-items:center; gap:8px; }
+button.kpi:hover { border-color:var(--accent); }
+.kpi .k { font-size:13px; color:var(--muted); }
+.kpi .v { font-size:28px; font-weight:800; font-variant-numeric:tabular-nums; line-height:1.15; }
+.kpi .s { font-size:12.5px; color:var(--muted); }
+.kpi.urgent { border-color:#b3323d; background:linear-gradient(180deg,#3d1420,#25101c); box-shadow:0 0 0 1px rgba(255,93,93,.25), 0 8px 24px rgba(179,50,61,.25); }
+.kpi.urgent .v, .kpi.urgent .k { color:#ff6b6b; }
+html:not(.dark) .kpi.urgent { background:#fff1f1; } html:not(.dark) .kpi.urgent .v { color:var(--bad); }
+.kpi .badge { position:absolute; right:12px; top:10px; background:#d93445; color:#fff; font-size:11.5px; font-weight:700; border-radius:12px; padding:2px 9px; }
+.kpi svg.spark { width:72px; height:34px; flex:none; overflow:visible; align-self:flex-end; }
+.kpi > div { min-width:0; } .kpi .k { white-space:nowrap; }
+.cards2 td, .cards2 th { white-space:nowrap; }
+.tanks { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; margin-bottom:18px; }
+.tank-card { background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:14px 18px; display:grid; grid-template-columns:1fr auto; align-items:center; gap:6px 14px; }
+.tank-card.total { border-color:var(--accent); box-shadow:0 0 0 1px rgba(47,128,237,.35), 0 10px 30px rgba(47,128,237,.18); background:linear-gradient(180deg,#123166,#0c2147); }
+html:not(.dark) .tank-card.total { background:#eaf2ff; }
+.tank-card .tn { grid-column:1 / -1; display:flex; justify-content:space-between; font-weight:700; }
+.tank-card .tag { color:var(--ok); font-size:12px; font-weight:700; }
+.tank-card .v { font-size:clamp(22px,2.1vw,30px); font-weight:800; font-variant-numeric:tabular-nums; line-height:1.1; white-space:nowrap; }
+.tank-card .v small { font-size:18px; font-weight:600; }
+.tank-card .s { font-size:12.5px; color:var(--muted); max-width:260px; }
+.tank-card .s.bad { color:var(--bad); font-weight:600; }
+.tank-card .tk { width:min(170px,100%); height:auto; }
+.tank-card { grid-template-columns:minmax(120px,170px) minmax(0,1fr); text-align:left; font-weight:400; }
+.tank-card .tk text { font:800 26px "Segoe UI",Roboto,sans-serif; fill:#fff; }
+.cards2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(480px,1fr)); gap:14px; margin-bottom:14px; }
+.cards2 .card { min-width:0; }
+.cards2 .card .scroll { max-height:420px; }
+.legend { display:flex; align-items:center; gap:24px; flex-wrap:wrap; }
+.legend .li { display:flex; align-items:center; gap:10px; font-size:14px; }
+.legend .li i { width:14px; height:14px; border-radius:50%; display:inline-block; box-shadow:0 0 10px currentColor; }
+.legend .li small { display:block; }
+.bars button svg, .controls button svg.bi { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; vertical-align:-3px; margin-right:6px; }
+.card-h .small svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:2; vertical-align:-2px; margin-right:5px; }
 @media (max-width:860px) {
   #view.app { grid-template-columns:1fr; }
   aside { position:static; height:auto; padding:10px; }
@@ -261,10 +323,12 @@ html.dark #requests tr.drv td { background:color-mix(in srgb, var(--drv) 20%, va
   aside .who { margin-top:0; border-top:0; display:flex; align-items:center; gap:8px; padding-top:0; }
   main.page { padding:14px 12px 40px; }
   .dash { grid-template-columns:minmax(0,1fr); }
-  .hero { grid-template-columns:1fr; }
+  .dash-hero { grid-template-columns:1fr; }
   .hero-main .big { font-size:36px; }
   .map-wrap { grid-template-columns:1fr; } #map { height:60vh; } .fleet { max-height:none; }
   aside .search { display:block; } aside .view-opts { display:none !important; }
+  .hero { margin:-14px -12px 14px; min-height:120px; background-size:auto 100%; background-position:70% center; }
+  .hero .note { max-width:none; }
   .dcol { flex-basis:78vw; max-height:none; }
   .scroll { max-height:none; }
   #toasts { left:12px; right:12px; max-width:none; }
@@ -393,19 +457,25 @@ async function render() {
     const title = tabs.find(([id]) => id === tab)[1].replace(/ \(\d+\)$/, '');
     startLive();
     const head = el('aside', null,
-      el('div', { class: 'brand' }, 'АвтоВес', el('small', null, me.admin ? 'Администратор' : manager ? 'Кабинет менеджера' : 'Кабинет логиста')),
+      el('div', { class: 'brand' }, el('img', { src: '/static/brand/logo-mark.png', alt: '' }),
+        el('span', null, 'АвтоВес', el('small', null, me.admin ? 'Администратор' : manager ? 'Кабинет менеджера' : 'Кабинет логиста'))),
       me.role === 'logist' ? el('form', { class: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q.length >= 2) { searchQ = q; tab = 'search'; render(); } } },
-        el('input', { name: 'q', id: 'search', type: 'search', placeholder: 'Поиск: клиент, телефон, машина', value: tab === 'search' ? searchQ : '', 'aria-label': 'Поиск' })) : null,
+        el('input', { name: 'q', id: 'search', type: 'search', placeholder: 'Поиск: клиент, телефон, машина', value: tab === 'search' ? searchQ : '', 'aria-label': 'Поиск' }), navIcon('search')) : null,
       el('nav', { 'aria-label': 'Разделы' }, groups.map(([name, items]) => [name ? el('div', { class: 'group' }, name) : null,
-        items.map(([id, label]) => el('button', { 'data-tab': id, 'aria-current': tab === id ? 'page' : null, onclick: () => { tab = id; render(); } }, label))])),
+        items.map(([id, label]) => el('button', { 'data-tab': id, 'aria-current': tab === id ? 'page' : null, onclick: () => { tab = id; render(); } }, navIcon(id), label))])),
       el('div', { class: 'who' }, el('div', { class: 'view-opts' },
-        el('button', { id: 'opt-dark', 'aria-pressed': uiOpt('dark') ? 'true' : 'false', onclick: () => toggleOpt('dark') }, 'Тёмная тема'),
+        el('button', { id: 'opt-dark', 'aria-pressed': uiOpt('dark') ? 'true' : 'false', onclick: () => toggleOpt('dark') }, 'Ночная тема'),
         el('button', { id: 'opt-compact', 'aria-pressed': uiOpt('compact') ? 'true' : 'false', onclick: () => toggleOpt('compact') }, 'Компактно')),
-        el('div', null, me.name || me.login), el('button', { id: 'logout', onclick: () => { setToken(null); dashMonth = null; stopLive(); render(); } }, 'Выйти (' + me.login + ')')));
+        el('div', { class: 'user' }, el('span', { class: 'av', 'aria-hidden': 'true' }, initials(me.name || me.login)),
+          el('span', { class: 'nm' }, el('b', null, me.name || me.login),
+            el('button', { id: 'logout', onclick: () => { setToken(null); dashMonth = null; stopLive(); render(); } }, 'Выйти (' + me.login + ')')))));
     const body = await ({ home: renderHome, notices: renderNotices, map: renderMap, orders: renderOrders, requests: renderRequests, bases: renderBases, today: renderToday, dispatch: renderDispatch, search: renderSearch, refuels: renderRefuels, amocrm: renderAmo, report: renderReport, legs: renderLegs, weighings: renderWeighings, clients: renderClients, drivers: renderDrivers, logists: renderLogists, stavtrack: renderStavtrack, routing: renderRouting, driverapp: renderDriverApp })[tab]();
     if (run !== renderCount) return;
     view.className = 'app';
-    view.replaceChildren(head, el('main', { class: 'page' }, el('h1', null, title), body));
+    // шапка с картинкой: заголовок и пояснение страницы поверх
+    const hero = el('header', { class: 'hero' }, el('h1', null, title));
+    if (body.firstChild && body.firstChild.classList && body.firstChild.classList.contains('note')) hero.append(body.firstChild);
+    view.replaceChildren(head, el('main', { class: 'page' }, hero, body));
     if (tab === 'map') startMap();
   } catch (err) {
     if (!token || run !== renderCount) return;
@@ -580,7 +650,7 @@ async function renderHome() {
         el('b', { id: 'm-title' }, monthTitle(d.month)),
         el('button', { id: 'm-next', 'aria-label': 'Следующий месяц', disabled: d.month >= thisMonth, onclick: () => toMonth(shiftMonth(d.month, 1)) }, '›')),
       d.month !== thisMonth ? el('button', { onclick: () => toMonth(null) }, 'Текущий месяц') : null),
-    el('div', { class: 'hero' },
+    el('div', { class: 'dash-hero' },
       el('div', { class: 'card hero-main' },
         el('div', { class: 'k' }, 'Продано за ' + monthName(d.month)),
         el('div', { class: 'big', id: 'hero-liters' }, fmt(Math.round(d.total.liters)), el('span', null, ' л')),
@@ -830,8 +900,78 @@ async function renderOrders() {
       : el('p', { class: 'empty' }, 'На эти дни заказов нет. Создайте заказ: водитель увидит адрес и объём в приложении.'));
 }
 
+// ----- иконки меню (контур, 24×24)
+const NAV_ICONS = {
+  today: 'M3 11.5 12 4l9 7.5M5.5 10v10h13V10', dispatch: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.3 3.3 0 0 1 0 6.4M18 14a5.8 5.8 0 0 1 3.5 6',
+  requests: 'M4 5h16v14H4zM4 10h16M9 14h6', notices: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0',
+  bases: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
+  map: 'M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  orders: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', home: 'M12 3a9 9 0 1 0 9 9h-9zM15 3.5A9 9 0 0 1 20.5 9H15z',
+  report: 'M4 20V10M10 20V4M16 20v-7M2 20h20', refuels: 'M4 20V5a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 5v15M3 20h12M6.5 8h5M14 9h2.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0V8l-3-3',
+  legs: 'M12 4v16M5 8h14M5 8l-3 6a3 3 0 0 0 6 0zM19 8l-3 6a3 3 0 0 0 6 0zM8 20h8', weighings: 'M4 19h16M6.5 19 8 12h8l1.5 7M12 12V6M8.5 6h7',
+  logists: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 4.6 15H4.5a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V4a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.6 1z',
+  drivers: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0', amocrm: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1',
+  stavtrack: 'M12 14l4-4M4 18a9 9 0 1 1 16 0', routing: 'M4 11 20 4l-7 16-2-7z', driverapp: 'M7 2h10v20H7zM11 18h2',
+  clients: 'M4 21V5l8-3 8 3v16M9 21v-5h6v5M8 9h.01M12 9h.01M16 9h.01M8 13h.01M12 13h.01M16 13h.01', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-4.3-4.3',
+  plus: 'M12 5v14M5 12h14', gauge: 'M12 14l4-4M4 18a9 9 0 1 1 16 0', swap: 'M7 7h11l-3-3M17 17H6l3 3', sliders: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4',
+  pin: 'M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z', info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01',
+};
+function navIcon(id, cls) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svgEl = document.createElementNS(NS, 'svg');
+  svgEl.setAttribute('viewBox', '0 0 24 24'); svgEl.setAttribute('class', cls || 'ni'); svgEl.setAttribute('aria-hidden', 'true');
+  const pth = document.createElementNS(NS, 'path'); pth.setAttribute('d', NAV_ICONS[id] || NAV_ICONS.orders); svgEl.append(pth);
+  return svgEl;
+}
+const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+// ёмкость (газгольдер) с уровнем газа: красный до 30 %, голубой 30–70 %, зелёный от 70 %
+const LEVEL = (p) => (p === null || p === undefined ? '#5b6f8c' : p < 30 ? '#ff4d5e' : p < 70 ? '#22d3ee' : '#2fd27a');
+function tankSvg(pct, label) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const id = 'tk' + Math.random().toString(36).slice(2, 8);
+  const p = pct === null || pct === undefined ? 0 : Math.max(0, Math.min(100, pct));
+  const h = 66 * p / 100;
+  const mk = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
+  const svgEl = mk('svg', { viewBox: '0 0 200 112', class: 'tk', role: 'img', 'aria-label': label || (pct === null || pct === undefined ? 'объём не задан' : `заполнено на ${fmt(pct)} %`) });
+  const defs = mk('defs', {});
+  const g1 = mk('linearGradient', { id: id + 'b', x1: 0, y1: 0, x2: 0, y2: 1 });
+  [['0', '#f4f8ff'], ['.45', '#b9c8dc'], ['1', '#5d708b']].forEach(([o, c]) => g1.append(mk('stop', { offset: o, 'stop-color': c })));
+  const g2 = mk('linearGradient', { id: id + 'f', x1: 0, y1: 0, x2: 0, y2: 1 });
+  [['0', LEVEL(pct)], ['1', LEVEL(pct)]].forEach(([o, c], i) => g2.append(mk('stop', { offset: o, 'stop-color': c, 'stop-opacity': i ? '.95' : '.65' })));
+  const clip = mk('clipPath', { id: id + 'c' }); clip.append(mk('rect', { x: 10, y: 36, width: 180, height: 66, rx: 33 }));
+  defs.append(g1, g2, clip); svgEl.append(defs);
+  // площадка и лестница сверху
+  svgEl.append(mk('path', { d: 'M118 36V20h52v16M118 20h52M126 20v-8M162 20v-8M126 12h36M132 20v16M138 20v16M144 20v16M150 20v16M156 20v16', fill: 'none', stroke: '#9fb2cc', 'stroke-width': 2 }));
+  svgEl.append(mk('rect', { x: 10, y: 36, width: 180, height: 66, rx: 33, fill: `url(#${id}b)` }));
+  if (h > 0) svgEl.append(mk('rect', { x: 10, y: 102 - h, width: 180, height: h, fill: `url(#${id}f)`, 'clip-path': `url(#${id}c)` }));
+  svgEl.append(mk('rect', { x: 10, y: 36, width: 180, height: 66, rx: 33, fill: 'none', stroke: 'rgba(255,255,255,.55)', 'stroke-width': 1.5 }));
+  svgEl.append(mk('ellipse', { cx: 70, cy: 48, rx: 46, ry: 5, fill: 'rgba(255,255,255,.55)' }));
+  const t = mk('text', { x: 100, y: 80, 'text-anchor': 'middle' }); t.textContent = pct === null || pct === undefined ? '—' : fmt(Math.round(pct)) + '%';
+  svgEl.append(t);
+  return svgEl;
+}
+function sparkline(values, color) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const vs = values && values.length ? values : [0];
+  const max = Math.max(...vs, 1), w = 96, h = 40;
+  const pts = vs.map((v, i) => [vs.length === 1 ? w : i * w / (vs.length - 1), h - 4 - (v / max) * (h - 8)]);
+  const mk = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
+  const svgEl = mk('svg', { viewBox: `0 0 ${w} ${h}`, class: 'spark', 'aria-hidden': 'true' });
+  const id = 'sp' + Math.random().toString(36).slice(2, 8);
+  const gr = mk('linearGradient', { id, x1: 0, y1: 0, x2: 0, y2: 1 });
+  gr.append(mk('stop', { offset: 0, 'stop-color': color, 'stop-opacity': '.45' }), mk('stop', { offset: 1, 'stop-color': color, 'stop-opacity': 0 }));
+  const defs = mk('defs', {}); defs.append(gr); svgEl.append(defs);
+  const line = pts.map((p) => p.map((x) => x.toFixed(1)).join(',')).join(' ');
+  svgEl.append(mk('polygon', { points: `0,${h} ${line} ${w},${h}`, fill: `url(#${id})` }));
+  svgEl.append(mk('polyline', { points: line, fill: 'none', stroke: color, 'stroke-width': 2.2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+  return svgEl;
+}
+
 // ----- оформление кабинета: тёмная тема и компактные таблицы (хранится в браузере)
-function uiOpt(name) { try { return localStorage.getItem('av.ui.' + name) === '1'; } catch (e) { return false; } }
+const UI_DEFAULT = { dark: true, compact: false };     // ночная тема — по умолчанию
+function uiOpt(name) {
+  try { const v = localStorage.getItem('av.ui.' + name); return v === null ? UI_DEFAULT[name] : v === '1'; } catch (e) { return UI_DEFAULT[name]; }
+}
 function toggleOpt(name) {
   try { localStorage.setItem('av.ui.' + name, uiOpt(name) ? '0' : '1'); } catch (e) {}
   applyUi(); render();
@@ -880,26 +1020,33 @@ async function renderToday() {
   const r = await api('/api/logist/today');
   const L = r.leads;
   const go = (t) => () => { tab = t; render(); };
-  const stat = (k, v, s, cls, onclick, id) => el(onclick ? 'button' : 'div', { class: 'tile' + (cls ? ' ' + cls : ''), onclick, id }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), s ? el('div', { class: 's' }, s) : null);
+  const kpi = (k, v, sub, opt) => el(opt && opt.onclick ? 'button' : 'div', { class: 'kpi' + (opt && opt.cls ? ' ' + opt.cls : ''), id: opt && opt.id, onclick: opt && opt.onclick },
+    el('div', null, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), sub ? el('div', { class: 's' }, sub) : null),
+    opt && opt.spark ? sparkline(opt.spark, opt.color || '#3b8cff') : null, opt && opt.badge ? el('span', { class: 'badge' }, opt.badge) : null);
+  const tankCard = (name, liters, pct, sub, opt) => el('button', { class: 'tank-card' + (opt && opt.total ? ' total' : ''), onclick: go('bases'), 'data-base': opt && opt.id },
+    el('div', { class: 'tn' }, el('span', null, name)), tankSvg(pct),
+    el('div', null, el('div', { class: 'v' }, fmt(liters), el('small', null, ' л')), el('div', { class: 's' }, sub)));
   return el('div', null,
     el('p', { class: 'note' }, 'Обновляется само: о новых заявках, выгрузках и отказах водителей сообщения появляются в углу экрана.'),
     el('h2', null, 'Заявки на сегодня'),
-    el('div', { class: 'tiles', id: 'today-leads' },
-      stat('Всего заявок', fmt(L.total), fmt(r.liters.plan) + ' л по плану', null, go('dispatch')),
-      stat('Без водителя', fmt(L.free), L.free ? 'нужно распределить' : 'все распределены', L.free ? 'alert' : null, go('dispatch'), 'today-free'),
-      stat('Едут / на месте', `${fmt(L.go)} / ${fmt(L.here)}`, 'у водителей: ' + fmt(L.assigned + L.go + L.here)),
-      stat('Выполнено', fmt(L.done), fmt(r.liters.done) + ' л слито сегодня', null),
-      stat('Не получилось', fmt(L.failed), L.failed ? 'смотрите в заявках' : '', L.failed ? 'alert' : null, go('requests'))),
+    el('div', { class: 'kpis', id: 'today-leads' },
+      kpi('Всего заявок', fmt(L.total), fmt(r.liters.plan) + ' л по плану', { onclick: go('dispatch'), spark: r.series.leads }),
+      kpi('Без водителя', fmt(L.free), L.free ? 'нужно распределить' : 'все распределены', { id: 'today-free', onclick: go('dispatch'), cls: L.free ? 'urgent' : '', badge: L.free ? 'Срочно' : null }),
+      kpi('Едут / на месте', `${fmt(L.go)} / ${fmt(L.here)}`, 'у водителей: ' + fmt(L.assigned + L.go + L.here), { spark: r.series.liters, color: '#22d3ee' }),
+      kpi('Выполнено', fmt(L.done), fmt(r.liters.done) + ' л слито сегодня'),
+      kpi('Не получилось', fmt(L.failed), L.failed ? 'смотрите в заявках' : null, { onclick: L.failed ? go('requests') : null, cls: L.failed ? 'urgent' : '' })),
     el('h2', null, 'Газ на базах'),
-    el('div', { class: 'tiles', id: 'today-bases' }, r.bases.bases.map((b) => stat(b.name, fmt(b.liters) + ' л', b.count_ts ? 'по замеру и движению' : 'нет замера', null, go('bases'))),
-      stat('Всего', fmt(r.bases.total) + ' л', 'обе базы', 'strong', go('bases'))),
+    el('div', { class: 'tanks', id: 'today-bases' },
+      r.bases.bases.map((b) => tankCard(b.name, b.liters, b.pct, b.count_ts ? (b.capacity_l ? 'из ' + fmt(b.capacity_l) + ' л' : 'объём ёмкостей не задан') : 'нет замера', { id: b.id })),
+      tankCard('Всего', r.bases.total, r.bases.pct, 'обе базы', { total: true })),
     el('div', { class: 'columns' },
-      el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, 'В пути сейчас'), el('button', { class: 'small', onclick: go('map') }, 'Карта')),
+      el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, 'В пути сейчас'), el('button', { class: 'small', onclick: go('map') }, navIcon('pin'), 'Карта')),
         r.on_road.length ? el('ul', { class: 'road', id: 'today-road' }, r.on_road.map((x) => el('li', { style: '--drv:' + x.color },
           el('i'), el('b', null, x.name), ' ', x.here_at ? 'на месте у ' : 'едет к ', x.client, el('small', null, ' · с ' + when(x.here_at || x.go_at).slice(11)))))
           : el('p', { class: 'empty' }, 'Никто не отметил «Еду к клиенту».')),
-      el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, 'Требует внимания'), el('button', { class: 'small', onclick: go('notices') }, 'Уведомления')),
-        el('p', { class: r.notices ? 'bad' : 'good', id: 'today-notices' }, r.notices ? `Уведомлений: ${r.notices} (счета, неоплаты, расхождения, отказы)` : 'Всё в порядке'))));
+      el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, 'Требует внимания'), el('button', { class: 'small', onclick: go('notices') }, navIcon('notices'), 'Уведомления')),
+        el('p', { class: r.notices ? 'bad' : 'good', id: 'today-notices' }, r.notices ? `Уведомлений: ${r.notices} (счета, неоплаты, расхождения, отказы)` : 'Всё в порядке'))),
+    gasLegend());
 }
 
 // ----- диспетчерская: заявки дня по водителям, перетаскиванием
@@ -1442,8 +1589,14 @@ async function renderBases() {
   };
   const setup = () => form('Базы и весы', [
     { name: 'scale', label: 'Весы АвтоВес стоят на базе', value: scaleBase ? scaleBase.id : '', options: [{ value: '', label: 'Не выбрано' }].concat(active.map((b) => ({ value: b.id, label: b.name }))) },
+    ...active.map((b) => ({ name: 'cap_' + b.id, label: `Объём ёмкостей на базе ${b.name}, л (для процента заполнения)`, value: b.capacity_l ? String(Math.round(b.capacity_l)) : '', inputmode: 'decimal' })),
     { name: 'add', label: 'Добавить базу (название, если нужно)', maxlength: 60 },
   ], 'Сохранить', async (v) => {
+    for (const b of active) {
+      const cap = (v['cap_' + b.id] || '').trim();
+      const was = b.capacity_l ? String(Math.round(b.capacity_l)) : '';
+      if (cap !== was) await api('/api/logist/bases', 'POST', { id: b.id, name: b.name, capacity_l: cap || null });
+    }
     if (v.scale) { const b = active.find((x) => String(x.id) === v.scale); await api('/api/logist/bases', 'POST', { id: b.id, name: b.name, scale: true }); }
     else if (scaleBase) await api('/api/logist/bases', 'POST', { id: scaleBase.id, name: scaleBase.name, scale: false });
     if (v.add.trim()) await api('/api/logist/bases', 'POST', { name: v.add.trim() });
@@ -1451,45 +1604,56 @@ async function renderBases() {
   const st = r.stats;
   const shiftMonth = (n) => { const [y, m] = baseMonth.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); baseMonth = `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; render(); };
   const monthName = (() => { const [y, m] = baseMonth.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleString('ru-RU', { month: 'long', year: 'numeric' }); })();
+  const tankCard = (b, opt) => el('div', { class: 'tank-card' + (opt.total ? ' total' : ''), 'data-base': opt.total ? null : b.id, id: opt.total ? 'base-total' : null },
+    el('div', { class: 'tn' }, el('span', null, opt.name), b.scale ? el('span', { class: 'tag' }, 'весы АвтоВес') : null),
+    tankSvg(b.pct),
+    el('div', null, el('div', { class: 'v' }, fmt(opt.total ? b.total : b.liters), el('small', null, ' л')),
+      b.capacity_l ? el('div', { class: 's' }, 'из ' + fmt(Math.round(b.capacity_l)) + ' л') : null),
+    el('div', { class: 's' + (opt.bad ? ' bad' : ''), style: 'grid-column:1 / -1' }, opt.sub));
+  const icoBtn = (id, ico, label, onclick, primary) => el('button', { id, class: primary ? 'primary' : null, onclick }, navIcon(ico, 'bi'), label);
   return el('div', null,
-    el('div', { class: 'controls' },
-      el('button', { class: 'primary', id: 'base-receipt', onclick: () => move('receipt') }, 'Приход по накладной'),
-      el('button', { id: 'base-count', onclick: () => move('count') }, 'Остаток по замеру'),
-      el('button', { id: 'base-loading', onclick: () => move('loading', (active.find((b) => !b.scale) || {}).id) }, 'Отгрузка вручную'),
-      el('button', { id: 'base-adjust', onclick: () => move('adjust') }, 'Поправка'),
-      el('button', { id: 'base-setup', onclick: setup }, 'Базы и весы')),
     el('p', { class: 'note' }, 'Остаток = остаток по замеру + приход по накладным − отгружено в газовозы. ' +
       (scaleBase ? `На базе ${scaleBase.name} отгрузка считается сама по взвешиваниям; на остальных её вносят вручную.` : 'Укажите в «Базы и весы», на какой базе стоят весы АвтоВес: там отгрузка будет считаться сама.')),
-    el('div', { class: 'base-tiles', id: 'base-now' },
-      r.now.bases.map((b) => el('div', { class: 'base-tile', 'data-base': b.id },
-        el('div', { class: 'k' }, el('b', null, b.name), b.scale ? el('span', { class: 'tag' }, 'весы АвтоВес') : null),
-        el('div', { class: 'v' }, fmt(b.liters), el('small', null, ' л')),
-        el('div', { class: 's' }, b.count_ts ? `замер ${when(b.count_ts)}: ${L(b.count_l)}; приход +${L(b.received_l)}, отгружено −${L(b.loaded_l)}` + (b.adjust_l ? `, поправки ${b.adjust_l > 0 ? '+' : ''}${L(b.adjust_l)}` : '')
-          : el('span', { class: 'bad' }, 'Нет остатка по замеру — внесите его, от него идёт счёт')))),
-      el('div', { class: 'base-tile total', id: 'base-total' }, el('div', { class: 'k' }, el('b', null, 'Всего на базах')),
-        el('div', { class: 'v' }, fmt(r.now.total), el('small', null, ' л')), el('div', { class: 's' }, 'обновлено ' + when(r.now.at) + ', само раз в минуту'))),
-    el('section', null,
-      el('div', { class: 'controls' }, el('h2', { style: 'margin:0' }, 'Через базы за месяц'),
-        el('div', { class: 'month-switch' }, el('button', { 'aria-label': 'Предыдущий месяц', onclick: () => shiftMonth(-1) }, '‹'), el('b', null, monthName),
-          el('button', { 'aria-label': 'Следующий месяц', onclick: () => shiftMonth(1), disabled: baseMonth >= today.slice(0, 7) }, '›'))),
-      st.bases.length ? el('div', { class: 'scroll' }, el('table', { id: 'base-stats' },
-        el('thead', null, el('tr', null, el('th', null, 'База'), el('th', { class: 'num' }, 'Поступило'), el('th', { class: 'num' }, 'Отгружено в газовозы'), el('th', { class: 'num' }, 'Отвезено клиентам'))),
-        el('tbody', null, st.bases.map((b) => el('tr', null, el('td', null, el('details', null, el('summary', null, el('b', null, b.name)),
-          el('table', { class: 'days' }, el('tbody', null, b.days.map((d) => el('tr', null, el('td', null, d.day.slice(8, 10) + '.' + d.day.slice(5, 7)),
-            el('td', { class: 'num' }, d.received ? L(d.received) : ''), el('td', { class: 'num' }, d.loaded ? L(d.loaded) : ''), el('td', { class: 'num' }, d.delivered ? L(d.delivered) : ''))))))),
-          el('td', { class: 'num' }, L(b.received)), el('td', { class: 'num' }, L(b.loaded)), el('td', { class: 'num' }, L(b.delivered)))),
-          el('tr', { class: 'total-row' }, el('td', null, el('b', null, 'Обе базы вместе')), el('td', { class: 'num' }, el('b', null, L(st.total.received))),
-            el('td', { class: 'num' }, el('b', null, L(st.total.loaded))), el('td', { class: 'num' }, el('b', null, L(st.total.delivered)))))))
-        : el('p', { class: 'empty' }, 'За этот месяц движения газа нет.')),
-    el('section', null, el('h2', null, 'Движение газа за месяц'),
-      r.moves.length ? el('div', { class: 'scroll' }, el('table', { id: 'base-moves' },
-        el('thead', null, el('tr', null, ['Время', 'База', 'Что', 'Машина'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Литры'), ['Накладная', 'Комментарий', ''].map((t) => el('th', null, t)))),
-        el('tbody', null, r.moves.map((m) => el('tr', null, el('td', null, when(m.ts)), el('td', null, m.base), el('td', null, r.kinds[m.kind] + (m.source === 'scale' ? ' (весы)' : '')),
-          el('td', null, m.plate + (m.trailer ? ' + ' + m.trailer : '')),
-          el('td', { class: 'num' }, (m.kind === 'loading' ? '−' : m.kind === 'receipt' ? '+' : '') + fmt(m.liters)), el('td', null, m.doc), el('td', null, m.comment),
-          el('td', null, m.source === 'manual' ? el('button', { onclick: () => confirmBox(`Удалить запись: ${r.kinds[m.kind]}, ${m.base}, ${fmt(m.liters)} л?`, 'Удалить', () => api('/api/logist/bases/moves/' + m.id, 'DELETE')) }, 'Удалить') : null))))))
-        : el('p', { class: 'empty' }, 'Записей нет.')));
+    el('div', { class: 'controls' },
+      icoBtn('base-receipt', 'plus', 'Приход по накладной', () => move('receipt'), true),
+      icoBtn('base-count', 'gauge', 'Остаток по замеру', () => move('count')),
+      icoBtn('base-loading', 'swap', 'Отгрузка вручную', () => move('loading', (active.find((b) => !b.scale) || {}).id)),
+      icoBtn('base-adjust', 'sliders', 'Поправка', () => move('adjust')),
+      icoBtn('base-setup', 'pin', 'Базы и весы', setup)),
+    el('div', { class: 'tanks', id: 'base-now' },
+      r.now.bases.map((b) => tankCard(b, { name: b.name, bad: !b.count_ts,
+        sub: b.count_ts ? `замер ${when(b.count_ts)}: ${L(b.count_l)}; приход +${L(b.received_l)}, отгружено −${L(b.loaded_l)}` + (b.adjust_l ? `, поправки ${b.adjust_l > 0 ? '+' : ''}${L(b.adjust_l)}` : '')
+          : 'Нет остатка по замеру — внесите его, от него идёт счёт' })),
+      tankCard(r.now, { total: true, name: 'Всего на базах', sub: 'обновлено ' + when(r.now.at) + ', само раз в минуту' })),
+    el('div', { class: 'cards2' },
+      el('div', { class: 'card' },
+        el('div', { class: 'card-h' }, el('h2', null, 'Через базы за месяц'),
+          el('div', { class: 'month-switch' }, el('button', { 'aria-label': 'Предыдущий месяц', onclick: () => shiftMonth(-1) }, '‹'), el('b', null, monthName),
+            el('button', { 'aria-label': 'Следующий месяц', onclick: () => shiftMonth(1), disabled: baseMonth >= today.slice(0, 7) }, '›'))),
+        st.bases.length ? el('div', { class: 'scroll' }, el('table', { id: 'base-stats' },
+          el('thead', null, el('tr', null, el('th', null, 'База'), el('th', { class: 'num' }, 'Поступило'), el('th', { class: 'num' }, 'Отгружено в газовозы'), el('th', { class: 'num' }, 'Отвезено клиентам'))),
+          el('tbody', null, st.bases.map((b) => el('tr', null, el('td', null, el('details', null, el('summary', null, el('b', null, b.name)),
+            el('table', { class: 'days' }, el('tbody', null, b.days.map((d) => el('tr', null, el('td', null, d.day.slice(8, 10) + '.' + d.day.slice(5, 7)),
+              el('td', { class: 'num' }, d.received ? L(d.received) : ''), el('td', { class: 'num' }, d.loaded ? L(d.loaded) : ''), el('td', { class: 'num' }, d.delivered ? L(d.delivered) : ''))))))),
+            el('td', { class: 'num' }, L(b.received)), el('td', { class: 'num' }, L(b.loaded)), el('td', { class: 'num' }, L(b.delivered)))),
+            el('tr', { class: 'total-row' }, el('td', null, el('b', null, 'Обе базы вместе')), el('td', { class: 'num' }, el('b', null, L(st.total.received))),
+              el('td', { class: 'num' }, el('b', null, L(st.total.loaded))), el('td', { class: 'num' }, el('b', null, L(st.total.delivered)))))))
+          : el('p', { class: 'empty' }, 'За этот месяц движения газа нет.')),
+      el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, 'Движение газа за месяц')),
+        r.moves.length ? el('div', { class: 'scroll' }, el('table', { id: 'base-moves' },
+          el('thead', null, el('tr', null, ['Время', 'База', 'Что', 'Машина'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Литры'), ['Накладная', 'Комментарий', ''].map((t) => el('th', null, t)))),
+          el('tbody', null, r.moves.map((m) => el('tr', null, el('td', null, when(m.ts)), el('td', null, m.base), el('td', null, r.kinds[m.kind] + (m.source === 'scale' ? ' (весы)' : '')),
+            el('td', null, m.plate + (m.trailer ? ' + ' + m.trailer : '')),
+            el('td', { class: 'num' }, (m.kind === 'loading' ? '−' : m.kind === 'receipt' ? '+' : '') + fmt(m.liters)), el('td', null, m.doc), el('td', null, m.comment),
+            el('td', null, m.source === 'manual' ? el('button', { onclick: () => confirmBox(`Удалить запись: ${r.kinds[m.kind]}, ${m.base}, ${fmt(m.liters)} л?`, 'Удалить', () => api('/api/logist/bases/moves/' + m.id, 'DELETE')) }, 'Удалить') : null))))))
+          : el('p', { class: 'empty' }, 'Записей нет.'))),
+    gasLegend());
 }
+
+// легенда цветов уровня газа в ёмкостях
+const gasLegend = () => el('div', { class: 'card legend' }, el('b', null, 'Состояния заполнения газгольдеров'),
+  [['#ff4d5e', 'Низкий', '0–30 %'], ['#22d3ee', 'Нормальный', '30–70 %'], ['#2fd27a', 'Высокий', '70–100 %']].map(([c, t, r]) =>
+    el('span', { class: 'li' }, el('i', { style: `background:${c};color:${c}` }), el('span', null, el('b', null, t), el('small', null, r)))));
 
 // ----- заправки -----
 const refuelFilter = { from: today, to: today };

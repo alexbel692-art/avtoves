@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS bases (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
     name      TEXT NOT NULL UNIQUE,
     scale     INTEGER NOT NULL DEFAULT 0,      -- 1: на этой базе весы АвтоВес, отгрузка считается по взвешиваниям
+    capacity_l REAL,                           -- объём ёмкостей (газгольдеров) базы, л — для процента заполнения
     active    INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS base_moves (
@@ -43,6 +44,8 @@ KINDS = {"receipt": "Приход", "count": "Остаток по замеру",
 def init(db):
     with db.lock:
         db.conn.executescript(SCHEMA)
+        if "capacity_l" not in {r[1] for r in db.conn.execute("PRAGMA table_info(bases)")}:
+            db.conn.execute("ALTER TABLE bases ADD COLUMN capacity_l REAL")
         if not db.conn.execute("SELECT 1 FROM bases LIMIT 1").fetchone():
             for name in DEFAULT_BASES:
                 db.conn.execute("INSERT INTO bases(name) VALUES(?)", (name,))
@@ -85,11 +88,18 @@ def balances(db, density: float) -> dict:
         if b["scale"]:
             loaded += sum(x["liters"] for x in loads if x["ts"] > since and x["base_id"] == b["id"])
         start = count[0]["liters"] if count else 0.0
-        out.append({"id": b["id"], "name": b["name"], "scale": bool(b["scale"]),
-                    "liters": round(start + received - loaded + adjust),
+        liters = round(start + received - loaded + adjust)
+        cap = b.get("capacity_l")
+        out.append({"id": b["id"], "name": b["name"], "scale": bool(b["scale"]), "capacity_l": cap,
+                    "pct": round(max(0, liters) / cap * 100, 1) if cap else None,
+                    "liters": liters,
                     "count_l": round(start) if count else None, "count_ts": since or None,
                     "received_l": round(received), "loaded_l": round(loaded), "adjust_l": round(adjust)})
-    return {"bases": out, "total": sum(x["liters"] for x in out), "at": datetime.now().isoformat(timespec="seconds")}
+    cap = sum(x["capacity_l"] or 0 for x in out)
+    total = sum(x["liters"] for x in out)
+    return {"bases": out, "total": total, "capacity_l": cap or None,
+            "pct": round(max(0, total) / cap * 100, 1) if cap and all(x["capacity_l"] for x in out) else None,
+            "at": datetime.now().isoformat(timespec="seconds")}
 
 
 def loading_events(db, density: float) -> list[dict]:

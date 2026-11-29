@@ -1773,7 +1773,15 @@ def build_routes(ctx, public: bool) -> list[Route]:
         on_road = db.q("SELECT d.name, d.color, d.id, o.go_at, o.here_at, c.name AS client FROM orders o "
                        "JOIN drivers d ON d.id=o.driver_id JOIN clients c ON c.id=o.client_id "
                        "WHERE o.status='new' AND (o.go_at IS NOT NULL OR o.here_at IS NOT NULL) ORDER BY o.go_at")
-        return JSONResponse({"day": day, "leads": cnt, "liters": liters,
+        # мини-графики: заявки и слито по дням за 10 дней
+        days10 = [(datetime.now() - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(9, -1, -1)]
+        by_leads = {r["day"]: r["n"] for r in db.q("SELECT day, COUNT(*) AS n FROM amo_leads WHERE lost=0 AND day>=? "
+                                                     "GROUP BY day", (days10[0],))}
+        by_l = {r["d"]: r["l"] for r in db.q("SELECT substr(ts,1,10) AS d, SUM(liters) AS l FROM unloads WHERE deleted IS NULL "
+                                             "AND ts>=? GROUP BY d", (days10[0],))}
+        series = {"days": days10, "leads": [by_leads.get(d, 0) for d in days10],
+                  "liters": [round(by_l.get(d, 0) or 0) for d in days10]}
+        return JSONResponse({"day": day, "leads": cnt, "liters": liters, "series": series,
                              "bases": gas_bases.balances(db, density()),
                              "on_road": [r | {"color": driver_color(r)} for r in on_road],
                              "notices": notice_count(None)})
@@ -1795,6 +1803,15 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 db.x("UPDATE bases SET name=?, active=? WHERE id=?", (name, int(b.get("active", True) is not False), bid))
             else:
                 bid = db.x("INSERT INTO bases(name) VALUES(?)", (name,))
+            if "capacity_l" in b:
+                cap = b.get("capacity_l")
+                try:
+                    cap = float(str(cap).replace(",", ".").replace(" ", "")) if cap not in (None, "") else None
+                except ValueError as exc:
+                    raise Bad("Объём ёмкостей: укажите число литров") from exc
+                if cap is not None and not 0 < cap <= 100_000_000:
+                    raise Bad("Объём ёмкостей: укажите число литров")
+                db.x("UPDATE bases SET capacity_l=? WHERE id=?", (cap, bid))
             if b.get("scale"):                       # весы АвтоВес — только на одной базе
                 db.x("UPDATE bases SET scale=CASE WHEN id=? THEN 1 ELSE 0 END", (bid,))
             elif "scale" in b:
