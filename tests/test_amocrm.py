@@ -716,6 +716,7 @@ def test_new_driver_app_and_dispatcher(env, tmp_path):
         desk.click("nav [data-tab=dispatch]")
         board = desk.locator("#board")
         expect(board.locator(".dcol.free .dcard")).to_have_count(1)
+        desk.screenshot(path=SHOTS / "cab-dispatch-before.png")
         # Перетащить свободную заявку (3 500 л) Петрову
         desk.locator(".dcol.free .dcard").drag_to(desk.locator(".dcol[data-driver='2']"))
         expect(desk.locator(".dcol[data-driver='2'] .dcard")).to_have_count(1)

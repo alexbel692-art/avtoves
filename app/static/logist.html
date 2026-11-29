@@ -371,6 +371,31 @@ ul.road i { width:12px; height:12px; border-radius:50%; background:var(--drv); d
 .dstate { font-size:12px; font-weight:700; margin-top:4px; color:var(--muted); }
 .dstate.go { color:var(--accent); } .dstate.here, .dstate.done { color:var(--ok); } .dstate.failed { color:var(--bad); }
 .dmove { width:100%; min-height:30px; font-size:12.5px; margin-top:6px; padding:2px 6px; }
+/* ---- диспетчерская в новом виде */
+.disp-ctl .sq { min-width:48px; padding:6px 12px; }
+.board { gap:16px; }
+.dcol { flex:1 0 300px; max-width:430px; border-radius:16px; border-top:3px solid var(--drv, #f5a524); box-shadow:0 -6px 18px -8px var(--drv, #f5a524), 0 10px 30px rgba(0,0,0,.18); }
+.dcol header { padding:16px 18px 14px; }
+.dname { gap:10px; } .dname b { font-size:18px; }
+.dname svg.dico { width:24px; height:24px; flex:none; fill:none; stroke:var(--drv, #f5a524); stroke-width:2; stroke-linejoin:round; }
+.dcol.free .dname svg.dico { stroke:#f5b83d; }
+.dname .dday { display:inline-flex; align-items:center; gap:6px; border-radius:14px; padding:3px 12px; min-height:30px; font-size:13.5px; font-weight:700; }
+.dname .dday svg { width:16px; height:16px; }
+.dcount { border:1px solid var(--line); border-radius:14px; padding:4px 12px; font-size:13px; font-weight:700; white-space:nowrap; background:rgba(127,150,180,.08); }
+.dplate { font-size:14.5px; margin-top:4px; }
+.loadtxt { font-size:14px; }
+.dlist { padding:14px; gap:12px; }
+.dcard { border-radius:12px; padding:12px 14px; font-size:15px; background:color-mix(in srgb, var(--drv, #f5a524) 6%, var(--paper)); }
+html.dark .dcard { background:linear-gradient(180deg, color-mix(in srgb, var(--drv, #f5a524) 8%, #0f2240), #0b1a31); }
+.dtop { align-items:center; } .dtop b { flex:1; font-size:16px; } .dl { font-size:16px; }
+.dtop svg.dpin { width:20px; height:20px; flex:none; fill:none; stroke:#f5b83d; stroke-width:2.2; }
+.dsub { padding-left:28px; font-size:13.5px; margin-top:2px; }
+.dsub.cond { display:flex; gap:8px; padding-left:0; margin-top:8px; font-size:13.5px; } .dsub.cond svg { margin-top:2px; color:var(--muted); }
+.dstate { padding-left:28px; }
+.dmove { min-height:38px; font-size:14px; margin-top:10px; border-radius:10px; border:1.5px solid #2f6fd0; }
+html.dark .dmove { background:#0b1a31; color:var(--ink); }
+.dempty { display:flex; flex-direction:column; align-items:center; gap:10px; border:1.5px dashed var(--line); border-radius:12px; padding:34px 10px; color:var(--muted); font-size:16px; }
+.dempty svg.ri { width:40px; height:40px; stroke-width:1.6; }
 /* ---- день водителя */
 ol.timeline { list-style:none; margin:10px 0; padding:0 0 0 18px; border-left:3px solid var(--line); max-height:60vh; overflow:auto; }
 ol.timeline li { position:relative; padding:6px 0 10px 10px; }
@@ -1435,8 +1460,9 @@ async function renderDispatch() {
     return el('div', { class: 'dcard' + (locked ? ' locked' : '') + (l.order_status === 'failed' ? ' failed' : ''), draggable: locked ? null : 'true', 'data-lead': l.lead_id,
       ondragstart: (e) => { e.dataTransfer.setData('text/plain', String(l.lead_id)); e.currentTarget.classList.add('dragging'); },
       ondragend: (e) => e.currentTarget.classList.remove('dragging') },
-      el('div', { class: 'dtop' }, el('b', null, l.district || l.client), el('span', { class: 'dl' }, l.liters ? fmt(l.liters) + ' л' : el('span', { class: 'bad' }, 'нет литров'))),
-      el('div', { class: 'dsub' }, l.client), l.conditions ? el('div', { class: 'dsub cond' }, l.conditions) : null,
+      el('div', { class: 'dtop' }, navIcon('mpin', 'dpin'), el('b', null, l.district || l.client), el('span', { class: 'dl' }, l.liters ? fmt(l.liters) + ' л' : el('span', { class: 'bad' }, 'нет литров'))),
+      el('div', { class: 'dsub' }, l.client + (l.manager ? ' · ' + l.manager : '')),
+      l.conditions ? el('div', { class: 'dsub cond' }, navIcon('chat', 'ri'), el('span', null, l.conditions)) : null,
       busy || l.order_status === 'failed' ? el('div', { class: 'dstate ' + (l.order_status || '') + (l.here_at ? ' here' : l.go_at ? ' go' : '') }, stageText(l)) : null,
       locked ? null : el('select', { class: 'dmove', 'aria-label': 'Передать заявку ' + l.client, onchange: (e) => assign(l.lead_id, e.target.value ? Number(e.target.value) : null) },
         el('option', { value: '' }, busy ? 'Снять с водителя' : 'Назначить…'),
@@ -1453,20 +1479,21 @@ async function renderDispatch() {
       ondragleave: (e) => e.currentTarget.classList.remove('over'),
       ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('over'); const id = Number(e.dataTransfer.getData('text/plain')); if (id) assign(id, driver ? driver.id : null); } },
       el('header', null,
-        driver ? el('div', { class: 'dname' }, el('i'), el('b', null, driver.name), el('button', { class: 'small', title: 'День водителя', onclick: () => showTimeline(driver, dispDay) }, 'День'))
-          : el('div', { class: 'dname' }, el('b', null, 'Без водителя')),
-        driver ? el('div', { class: 'dplate' }, (driver.plate || 'машина не выбрана') + (driver.trailer ? ' + ' + driver.trailer : '')) : el('div', { class: 'dplate' }, mine.length ? 'перетащите на водителя' : 'всё распределено'),
+        driver ? el('div', { class: 'dname' }, navIcon('truck', 'dico'), el('b', null, driver.name), el('button', { class: 'small dday', title: 'День водителя', onclick: () => showTimeline(driver, dispDay) }, navIcon('sun', 'ri'), 'День'))
+          : el('div', { class: 'dname' }, navIcon('layers', 'dico'), el('b', null, 'Без водителя'),
+            mine.length ? el('span', { class: 'dcount' }, `${mine.length} ${mine.length % 10 === 1 && mine.length % 100 !== 11 ? 'заявка' : [2, 3, 4].includes(mine.length % 10) && ![12, 13, 14].includes(mine.length % 100) ? 'заявки' : 'заявок'} · ${fmt(mine.reduce((a, l) => a + (l.liters || 0), 0))} л`) : null),
+        driver ? el('div', { class: 'dplate' }, driver.plate ? driver.plate + (driver.trailer ? ' + ' + driver.trailer : '') : 'Машина не выбрана') : el('div', { class: 'dplate' }, mine.length ? 'Перетащите на водителя' : 'Всё распределено'),
         driver && cap !== null && cap !== undefined ? [el('div', { class: 'load' + (over ? ' over' : ''), role: 'img', 'aria-label': `Заявки ${fmt(planned)} л из ${fmt(cap)} л` },
           el('div', { style: `width:${Math.min(100, cap > 0 ? planned / cap * 100 : 100)}%` })),
           el('div', { class: 'loadtxt' + (over ? ' bad' : '') }, `${fmt(planned)} из ${fmt(cap)} л` + (driver.left_l !== null && driver.left_l !== undefined ? ' в цистерне' : ' объём цистерны') + (over ? ' — не хватит' : ''))]
           : driver ? el('div', { class: 'loadtxt' }, fmt(planned) + ' л в заявках') : null),
-      el('div', { class: 'dlist' }, mine.length ? mine.map(card) : el('p', { class: 'empty' }, driver ? 'Нет заявок' : '')));
+      el('div', { class: 'dlist' }, mine.length ? mine.map(card) : el('div', { class: 'dempty' }, navIcon('truck', 'ri'), el('span', null, driver ? 'Нет заявок' : 'Все заявки распределены'))));
   };
   return el('div', null,
-    el('div', { class: 'controls' },
-      el('button', { 'aria-label': 'Предыдущий день', onclick: () => goDay(shiftDay(dispDay, -1)) }, '◀'),
-      el('label', null, 'Дата доставки', el('input', { type: 'date', value: dispDay, onchange: (e) => goDay(e.target.value) })),
-      el('button', { 'aria-label': 'Следующий день', onclick: () => goDay(shiftDay(dispDay, 1)) }, '▶'),
+    el('div', { class: 'controls page-ctl disp-ctl' },
+      el('button', { class: 'sq', 'aria-label': 'Предыдущий день', onclick: () => goDay(shiftDay(dispDay, -1)) }, '◀'),
+      datePill('Дата доставки', dispDay, (e) => goDay(e.target.value), 'disp-day'),
+      el('button', { class: 'sq', 'aria-label': 'Следующий день', onclick: () => goDay(shiftDay(dispDay, 1)) }, '▶'),
       dispDay !== today ? el('button', { onclick: () => goDay(today) }, 'Сегодня') : null),
     el('p', { class: 'note' }, 'Перетащите заявку на водителя — она сразу уйдёт ему в приложение. Полоска под водителем: сколько литров в его заявках и сколько газа у него в цистерне.'),
     r.leads.length ? el('div', { class: 'board', id: 'board' }, column(null), r.drivers.map(column)) : el('p', { class: 'empty' }, 'На ' + ruDay(dispDay) + ' заявок нет.'));
