@@ -294,18 +294,20 @@ html:not(.dark) .kpi.urgent { background:#fff1f1; } html:not(.dark) .kpi.urgent 
 .kpi > div { min-width:0; } .kpi .k { white-space:nowrap; }
 .cards2 td, .cards2 th { white-space:nowrap; }
 .tanks { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; margin-bottom:18px; }
-.tank-card { background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:14px 18px; display:grid; grid-template-columns:1fr auto; align-items:center; gap:6px 14px; }
+.tank-card { background:var(--paper); border:1px solid var(--line); border-radius:14px; padding:14px 18px 16px; display:flex; flex-direction:column; align-items:stretch; gap:4px; text-align:center; font-weight:400; min-width:0; }
 .tank-card.total { border-color:var(--accent); box-shadow:0 0 0 1px rgba(47,128,237,.35), 0 10px 30px rgba(47,128,237,.18); background:linear-gradient(180deg,#123166,#0c2147); }
 html:not(.dark) .tank-card.total { background:#eaf2ff; }
-.tank-card .tn { grid-column:1 / -1; display:flex; justify-content:space-between; font-weight:700; }
+.tank-card .tn { display:flex; justify-content:space-between; align-items:baseline; font-weight:700; font-size:17px; text-align:left; }
 .tank-card .tag { color:var(--ok); font-size:12px; font-weight:700; }
-.tank-card .v { font-size:clamp(22px,2.1vw,30px); font-weight:800; font-variant-numeric:tabular-nums; line-height:1.1; white-space:nowrap; }
-.tank-card .v small { font-size:18px; font-weight:600; }
-.tank-card .s { font-size:12.5px; color:var(--muted); max-width:260px; }
+.tank-card .tk { width:100%; max-width:360px; height:auto; margin:2px auto 0; display:block; overflow:visible; }
+.tank-card .tk text { font:800 44px "Segoe UI",Roboto,sans-serif; fill:#fff; paint-order:stroke; stroke:rgba(4,14,30,.45); stroke-width:5px; letter-spacing:.5px; }
+.tank-card .amt { font-size:17px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.tank-card .amt .v { color:var(--ink); font-weight:800; font-size:19px; white-space:nowrap; }
+.tank-card .s { font-size:12.5px; color:var(--muted); }
 .tank-card .s.bad { color:var(--bad); font-weight:600; }
-.tank-card .tk { width:min(170px,100%); height:auto; }
-.tank-card { grid-template-columns:minmax(120px,170px) minmax(0,1fr); text-align:left; font-weight:400; }
-.tank-card .tk text { font:800 26px "Segoe UI",Roboto,sans-serif; fill:#fff; }
+.tk .wave { animation:tkwave 5s linear infinite; } .tk .wave.w2 { animation-duration:8s; animation-direction:reverse; }
+@keyframes tkwave { from { transform:translateX(0); } to { transform:translateX(-80px); } }
+@media (prefers-reduced-motion:reduce) { .tk .wave { animation:none; } }
 .cards2 { display:grid; grid-template-columns:repeat(auto-fit,minmax(480px,1fr)); gap:14px; margin-bottom:14px; }
 .cards2 .card { min-width:0; }
 .cards2 .card .scroll { max-height:420px; }
@@ -929,25 +931,54 @@ const LEVEL = (p) => (p === null || p === undefined ? '#5b6f8c' : p < 30 ? '#ff4
 function tankSvg(pct, label) {
   const NS = 'http://www.w3.org/2000/svg';
   const id = 'tk' + Math.random().toString(36).slice(2, 8);
-  const p = pct === null || pct === undefined ? 0 : Math.max(0, Math.min(100, pct));
-  const h = 66 * p / 100;
-  const mk = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); return n; };
-  const svgEl = mk('svg', { viewBox: '0 0 200 112', class: 'tk', role: 'img', 'aria-label': label || (pct === null || pct === undefined ? 'объём не задан' : `заполнено на ${fmt(pct)} %`) });
-  const defs = mk('defs', {});
-  const g1 = mk('linearGradient', { id: id + 'b', x1: 0, y1: 0, x2: 0, y2: 1 });
-  [['0', '#f4f8ff'], ['.45', '#b9c8dc'], ['1', '#5d708b']].forEach(([o, c]) => g1.append(mk('stop', { offset: o, 'stop-color': c })));
-  const g2 = mk('linearGradient', { id: id + 'f', x1: 0, y1: 0, x2: 0, y2: 1 });
-  [['0', LEVEL(pct)], ['1', LEVEL(pct)]].forEach(([o, c], i) => g2.append(mk('stop', { offset: o, 'stop-color': c, 'stop-opacity': i ? '.95' : '.65' })));
-  const clip = mk('clipPath', { id: id + 'c' }); clip.append(mk('rect', { x: 10, y: 36, width: 180, height: 66, rx: 33 }));
-  defs.append(g1, g2, clip); svgEl.append(defs);
-  // площадка и лестница сверху
-  svgEl.append(mk('path', { d: 'M118 36V20h52v16M118 20h52M126 20v-8M162 20v-8M126 12h36M132 20v16M138 20v16M144 20v16M150 20v16M156 20v16', fill: 'none', stroke: '#9fb2cc', 'stroke-width': 2 }));
-  svgEl.append(mk('rect', { x: 10, y: 36, width: 180, height: 66, rx: 33, fill: `url(#${id}b)` }));
-  if (h > 0) svgEl.append(mk('rect', { x: 10, y: 102 - h, width: 180, height: h, fill: `url(#${id}f)`, 'clip-path': `url(#${id}c)` }));
-  svgEl.append(mk('rect', { x: 10, y: 36, width: 180, height: 66, rx: 33, fill: 'none', stroke: 'rgba(255,255,255,.55)', 'stroke-width': 1.5 }));
-  svgEl.append(mk('ellipse', { cx: 70, cy: 48, rx: 46, ry: 5, fill: 'rgba(255,255,255,.55)' }));
-  const t = mk('text', { x: 100, y: 80, 'text-anchor': 'middle' }); t.textContent = pct === null || pct === undefined ? '—' : fmt(Math.round(pct)) + '%';
-  svgEl.append(t);
+  const known = pct !== null && pct !== undefined;
+  const p = known ? Math.max(0, Math.min(100, pct)) : 0;
+  const c = LEVEL(known ? pct : null);
+  const mk = (tag, attrs, kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); (kids || []).forEach((k) => n.append(k)); return n; };
+  const stop = (o, col, op) => mk('stop', { offset: o, 'stop-color': col, 'stop-opacity': op === undefined ? 1 : op });
+  // корпус газгольдера: x 28…292, y 46…150
+  const X = 28, Y = 46, W = 264, H = 104, B = Y + H;
+  const svgEl = mk('svg', { viewBox: '0 0 320 182', class: 'tk', role: 'img', 'aria-label': label || (known ? `заполнено на ${fmt(pct)} %` : 'объём не задан') });
+  svgEl.append(mk('defs', {}, [
+    mk('linearGradient', { id: id + 'm', x1: 0, y1: 0, x2: 0, y2: 1 }, [stop(0, '#eef4fc'), stop(0.35, '#b7c6da'), stop(0.75, '#7489a6'), stop(1, '#43566f')]),
+    mk('linearGradient', { id: id + 'e', x1: 0, y1: 0, x2: 1, y2: 0 }, [stop(0, '#0a1628', 0.55), stop(0.12, '#0a1628', 0), stop(0.88, '#0a1628', 0), stop(1, '#0a1628', 0.55)]),
+    mk('linearGradient', { id: id + 'g', x1: 0, y1: 0, x2: 0, y2: 1 }, [stop(0, '#fff', 0.75), stop(0.28, '#fff', 0.12), stop(0.5, '#fff', 0)]),
+    mk('linearGradient', { id: id + 'l', x1: 0, y1: 0, x2: 0, y2: 1 }, [stop(0, c, 0.8), stop(0.5, c, 0.92), stop(1, '#06203a', 0.9)]),
+    mk('clipPath', { id: id + 'c' }, [mk('rect', { x: X, y: Y, width: W, height: H, rx: H / 2 })]),
+    mk('filter', { id: id + 'b', x: '-20%', y: '-50%', width: '140%', height: '200%' }, [mk('feGaussianBlur', { stdDeviation: 6 })]),
+  ]));
+  const metal = { fill: 'none', stroke: '#9fb2cc', 'stroke-width': 2.2, 'stroke-linecap': 'round' };
+  // свечение под ёмкостью и подставка
+  if (known && p > 0) svgEl.append(mk('ellipse', { cx: 160, cy: 166, rx: 130, ry: 9, fill: c, opacity: 0.45, filter: `url(#${id}b)` }));
+  svgEl.append(mk('ellipse', { cx: 160, cy: 170, rx: 128, ry: 5, fill: '#000', opacity: 0.35 }));
+  svgEl.append(mk('path', { d: 'M72 138 L64 166 H112 L104 138 M216 138 L208 166 H256 L248 138', fill: '#5d7290', stroke: '#8fa3bf', 'stroke-width': 1 }));
+  svgEl.append(mk('rect', { x: 44, y: 164, width: 232, height: 6, rx: 3, fill: '#3b5170' }));
+  // корпус
+  svgEl.append(mk('rect', { x: X, y: Y, width: W, height: H, rx: H / 2, fill: `url(#${id}m)` }));
+  // жидкость с колышущейся поверхностью
+  if (known && p > 0) {
+    const top = B - H * p / 100;
+    const wave = (amp, dy) => { let d = `M-160 ${top + dy}`; for (let x = -160; x < 480; x += 80) d += ` q20 ${-amp} 40 0 t40 0`; return d + ` V${B + 10} H-160 Z`; };
+    const surf = (amp) => { let d = `M-160 ${top}`; for (let x = -160; x < 480; x += 80) d += ` q20 ${-amp} 40 0 t40 0`; return d; };
+    svgEl.append(mk('g', { 'clip-path': `url(#${id}c)` }, [
+      mk('rect', { x: X, y: Y, width: W, height: H, fill: '#0b1a31', opacity: 0.35 }),
+      mk('path', { class: 'wave w2', d: wave(3, 2), fill: c, opacity: 0.45 }),
+      mk('path', { class: 'wave', d: wave(4, 0), fill: `url(#${id}l)` }),
+      mk('path', { class: 'wave', d: surf(4), fill: 'none', stroke: '#fff', 'stroke-opacity': 0.55, 'stroke-width': 2 }),
+      mk('path', { class: 'wave', d: surf(4), fill: 'none', stroke: c, 'stroke-width': 6, filter: `url(#${id}b)` }),
+    ]));
+  }
+  // стекло: блик сверху, затемнение к торцам, обводка
+  svgEl.append(mk('rect', { x: X, y: Y, width: W, height: H, rx: H / 2, fill: `url(#${id}e)` }));
+  svgEl.append(mk('rect', { x: X, y: Y, width: W, height: H, rx: H / 2, fill: `url(#${id}g)` }));
+  svgEl.append(mk('path', { d: `M${X + 40} ${Y + 12} Q160 ${Y + 2} ${X + W - 40} ${Y + 12}`, fill: 'none', stroke: '#fff', 'stroke-opacity': 0.7, 'stroke-width': 3, 'stroke-linecap': 'round' }));
+  svgEl.append(mk('rect', { x: X, y: Y, width: W, height: H, rx: H / 2, fill: 'none', stroke: 'rgba(255,255,255,.6)', 'stroke-width': 1.5 }));
+  // ограждение площадки, люк и лестница
+  svgEl.append(mk('path', { ...metal, d: 'M92 46V28M124 46V28M156 44V28M188 44V28M220 46V28M92 28H236M92 37H236M150 46v-6h18v6' }));
+  let ladder = 'M230 18V160M246 18V160';
+  for (let y = 26; y < 160; y += 11) ladder += `M230 ${y}H246`;
+  svgEl.append(mk('path', { ...metal, d: ladder, 'stroke-width': 2 }));
+  svgEl.append(mk('text', { x: 160, y: 113, 'text-anchor': 'middle' }, [document.createTextNode(known ? fmt(Math.round(pct)) + '%' : '—')]));
   return svgEl;
 }
 function sparkline(values, color) {
@@ -1023,9 +1054,10 @@ async function renderToday() {
   const kpi = (k, v, sub, opt) => el(opt && opt.onclick ? 'button' : 'div', { class: 'kpi' + (opt && opt.cls ? ' ' + opt.cls : ''), id: opt && opt.id, onclick: opt && opt.onclick },
     el('div', null, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), sub ? el('div', { class: 's' }, sub) : null),
     opt && opt.spark ? sparkline(opt.spark, opt.color || '#3b8cff') : null, opt && opt.badge ? el('span', { class: 'badge' }, opt.badge) : null);
-  const tankCard = (name, liters, pct, sub, opt) => el('button', { class: 'tank-card' + (opt && opt.total ? ' total' : ''), onclick: go('bases'), 'data-base': opt && opt.id },
+  const tankCard = (name, liters, pct, cap, sub, opt) => el('button', { class: 'tank-card' + (opt && opt.total ? ' total' : ''), onclick: go('bases'), 'data-base': opt && opt.id },
     el('div', { class: 'tn' }, el('span', null, name)), tankSvg(pct),
-    el('div', null, el('div', { class: 'v' }, fmt(liters), el('small', null, ' л')), el('div', { class: 's' }, sub)));
+    el('div', { class: 'amt' }, el('span', { class: 'v' }, fmt(liters) + ' л'), cap ? ' из ' + fmt(Math.round(cap)) + ' л' : null),
+    sub ? el('div', { class: 's' }, sub) : null);
   return el('div', null,
     el('p', { class: 'note' }, 'Обновляется само: о новых заявках, выгрузках и отказах водителей сообщения появляются в углу экрана.'),
     el('h2', null, 'Заявки на сегодня'),
@@ -1037,8 +1069,8 @@ async function renderToday() {
       kpi('Не получилось', fmt(L.failed), L.failed ? 'смотрите в заявках' : null, { onclick: L.failed ? go('requests') : null, cls: L.failed ? 'urgent' : '' })),
     el('h2', null, 'Газ на базах'),
     el('div', { class: 'tanks', id: 'today-bases' },
-      r.bases.bases.map((b) => tankCard(b.name, b.liters, b.pct, b.count_ts ? (b.capacity_l ? 'из ' + fmt(b.capacity_l) + ' л' : 'объём ёмкостей не задан') : 'нет замера', { id: b.id })),
-      tankCard('Всего', r.bases.total, r.bases.pct, 'обе базы', { total: true })),
+      r.bases.bases.map((b) => tankCard(b.name, b.liters, b.pct, b.capacity_l, b.count_ts ? (b.capacity_l ? null : 'объём ёмкостей не задан') : 'нет замера', { id: b.id })),
+      tankCard('Всего', r.bases.total, r.bases.pct, r.bases.capacity_l, null, { total: true })),
     el('div', { class: 'columns' },
       el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, 'В пути сейчас'), el('button', { class: 'small', onclick: go('map') }, navIcon('pin'), 'Карта')),
         r.on_road.length ? el('ul', { class: 'road', id: 'today-road' }, r.on_road.map((x) => el('li', { style: '--drv:' + x.color },
@@ -1607,9 +1639,8 @@ async function renderBases() {
   const tankCard = (b, opt) => el('div', { class: 'tank-card' + (opt.total ? ' total' : ''), 'data-base': opt.total ? null : b.id, id: opt.total ? 'base-total' : null },
     el('div', { class: 'tn' }, el('span', null, opt.name), b.scale ? el('span', { class: 'tag' }, 'весы АвтоВес') : null),
     tankSvg(b.pct),
-    el('div', null, el('div', { class: 'v' }, fmt(opt.total ? b.total : b.liters), el('small', null, ' л')),
-      b.capacity_l ? el('div', { class: 's' }, 'из ' + fmt(Math.round(b.capacity_l)) + ' л') : null),
-    el('div', { class: 's' + (opt.bad ? ' bad' : ''), style: 'grid-column:1 / -1' }, opt.sub));
+    el('div', { class: 'amt' }, el('span', { class: 'v' }, fmt(opt.total ? b.total : b.liters) + ' л'), b.capacity_l ? ' из ' + fmt(Math.round(b.capacity_l)) + ' л' : null),
+    el('div', { class: 's' + (opt.bad ? ' bad' : '') }, opt.sub));
   const icoBtn = (id, ico, label, onclick, primary) => el('button', { id, class: primary ? 'primary' : null, onclick }, navIcon(ico, 'bi'), label);
   return el('div', null,
     el('p', { class: 'note' }, 'Остаток = остаток по замеру + приход по накладным − отгружено в газовозы. ' +
