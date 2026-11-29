@@ -109,6 +109,43 @@ button.tile:hover { border-color:var(--accent); }
 .split-legend small { text-align:right; }
 .pay-line { margin:14px 0 0; padding-top:10px; border-top:1px solid var(--line); font-size:14px; }
 .dash .wide { grid-column:1 / -1; }
+/* ---- выгрузки */
+.rep-filter { align-items:flex-end; gap:14px; margin-bottom:16px; padding:14px 18px; }
+.rep-filter label { font-size:14px; }
+.rep-filter select { min-width:0; width:100%; min-height:42px; border-radius:10px; }
+.rep-filter label { min-width:0; }
+@media (min-width:1201px) { .rep-filter { display:grid; grid-template-columns:auto auto minmax(110px,1fr) minmax(130px,1.4fr) minmax(110px,1fr) auto; } }
+.rep-filter #xlsx { margin-left:auto; }
+button.outline { border:1.5px solid var(--accent); color:var(--accent); background:transparent; border-radius:10px; min-height:42px; font-weight:700; }
+html.dark button.outline { color:#8db7ff; border-color:#3b8cff; box-shadow:0 0 14px rgba(59,140,255,.25); }
+button.outline svg.bi, .rep-filter button svg.bi { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; vertical-align:-4px; margin-right:8px; }
+.rep-kpis { display:grid; grid-template-columns:1.35fr repeat(4,1fr); gap:12px; margin-bottom:16px; }
+.rep-main { border-color:#2f6fd0; box-shadow:0 0 0 1px rgba(47,128,237,.3), 0 10px 30px rgba(47,128,237,.18); }
+html.dark .rep-main { background:linear-gradient(180deg,#123166,#0c2147); }
+.rep-main .v { font-size:40px; } .rep-main .v small { font-size:22px; font-weight:700; } .rep-main .k { font-size:17px; }
+.rep-g { display:flex; gap:12px; align-items:flex-start; text-align:left; font-weight:400; padding:14px 16px; border-radius:14px; border:1px solid var(--line); background:var(--paper); min-width:0; }
+.rep-g > div { min-width:0; }
+.rep-g b { display:block; font-size:14.5px; white-space:nowrap; } .rep-g .v { font-size:18px; font-weight:800; margin:4px 0 2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.rep-list .actions button { min-height:30px; padding:3px 10px; font-size:13px; }
+.rep-list td { white-space:nowrap; } .rep-list td:nth-child(4), .rep-list td:nth-child(9) { white-space:normal; }
+.rep-g .s { font-size:13px; color:var(--muted); overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.rep-g svg.gi { width:26px; height:26px; flex:none; fill:none; stroke:var(--gc); stroke-width:2; stroke-linejoin:round; stroke-linecap:round; }
+.rep-g:disabled { opacity:1; cursor:default; }
+.rep-g[aria-pressed="true"] { border-color:var(--gc); box-shadow:0 0 0 1px var(--gc); }
+.c-blue { --gc:#3b8cff; } .c-violet { --gc:#a78bfa; } .c-amber { --gc:#f5b83d; } .c-green { --gc:#2fd27a; }
+html.dark .c-blue { background:linear-gradient(180deg,#10264a,#0b1a31); } html.dark .c-violet { background:linear-gradient(180deg,#1c1a45,#121433); }
+html.dark .c-amber { background:linear-gradient(180deg,#2a2212,#171611); } html.dark .c-green { background:linear-gradient(180deg,#0e2a24,#0a1a1a); }
+.rep-break { margin-bottom:16px; }
+.rep-list { padding:20px 24px; }
+.rep-list .card-h h2 { font-size:22px; }
+.rep-list .scroll { border:0; }
+.empty-state { text-align:center; padding:40px 16px 56px; position:relative; }
+.empty-state h3 { font-size:24px; margin:16px 0 6px; } .empty-state p { color:var(--muted); font-size:16px; margin:0 0 22px; }
+.empty-art { width:180px; height:auto; fill:none; stroke:#8da3c0; stroke-width:3; stroke-linecap:round; stroke-linejoin:round; }
+.empty-art .spark { stroke:#3b8cff; }
+html.dark .empty-state { background:radial-gradient(ellipse at 50% 120%, rgba(47,128,237,.14), transparent 60%); border-radius:12px; }
+@media (max-width:1200px) { .rep-kpis { grid-template-columns:repeat(2,minmax(0,1fr)); } .rep-main { grid-column:1 / -1; } }
+@media (max-width:860px) { .rep-filter #xlsx { margin-left:0; } .rep-filter label, .rep-filter select { flex:1 1 140px; } .rep-main .v { font-size:32px; } }
 /* ---- заявки amoCRM */
 .rks { display:grid; grid-template-columns:1.25fr 1fr 1.1fr 1.4fr; gap:12px; margin-bottom:16px; }
 .rk { display:flex; align-items:center; gap:16px; background:var(--paper); border:1px solid var(--line); border-radius:14px; padding:14px 18px; min-width:0; }
@@ -1012,12 +1049,6 @@ async function renderNotices() {
 
 // ----- выгрузки -----
 const query = (f) => new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
-function totals(title, rows) {
-  return el('div', null, el('h2', null, title), rows.length ? el('table', null,
-    el('thead', null, el('tr', null, el('th', null, 'Название'), el('th', { class: 'num' }, 'Литры'), el('th', { class: 'num' }, 'Выгрузок'))),
-    el('tbody', null, rows.map((r) => el('tr', null, el('td', null, r.name), el('td', { class: 'num' }, fmt(r.liters)), el('td', { class: 'num' }, r.count)))))
-    : el('p', { class: 'empty' }, 'Нет выгрузок.'));
-}
 async function renderReport() {
   const rep = await api('/api/logist/report?' + query(filter));
   const set = (key) => (e) => { filter[key] = e.target.value; render(); };
@@ -1037,24 +1068,62 @@ async function renderReport() {
     { name: 'warranty', label: 'Гарантийный талон', value: u.warranty === 1 ? '1' : (u.warranty === 0 ? '0' : ''), options: [{ value: '', label: 'Не указано' }, { value: '1', label: 'Выдан' }, { value: '0', label: 'Не выдан' }] },
     { name: 'comment', label: 'Комментарий', value: u.comment, maxlength: 200 },
   ], 'Сохранить', (v) => api('/api/logist/unloads/' + u.id, 'PATCH', { liters: v.liters, client_id: Number(v.client_id), comment: v.comment, seal: v.seal, warranty: v.warranty === '' ? null : v.warranty === '1' }));
+  const dateBox = (title, key, id) => el('label', null, title, el('span', { class: 'datepill' }, navIcon('cal', 'ri'),
+    el('input', { type: 'date', id, value: filter[key], onchange: set(key) })));
+  const word = (n, one, few, many) => { const m = n % 100, k = n % 10; return m > 10 && m < 20 ? many : k === 1 ? one : k > 1 && k < 5 ? few : many; };
+  const groupsDef = [['client', 'По клиентам', 'user', 'c-blue', rep.by_client, ['клиент', 'клиента', 'клиентов']],
+    ['driver', 'По водителям', 'wheel', 'c-violet', rep.by_driver, ['водитель', 'водителя', 'водителей']],
+    ['plate', 'По машинам', 'truck', 'c-amber', rep.by_plate, ['машина', 'машины', 'машин']],
+    ['trailer', 'По прицепам', 'trailer', 'c-green', rep.by_trailer, ['прицеп', 'прицепа', 'прицепов']]];
+  const open = groupsDef.find((g) => g[0] === repBreak && g[4].length);
+  const pickFrom = () => { const i = document.getElementById('r-from'); if (!i) return; try { i.showPicker(); } catch (e) { i.focus(); } };
   return el('div', null,
-    el('div', { class: 'controls' },
-      el('label', null, 'С даты', el('input', { type: 'date', value: filter.from, onchange: set('from') })),
-      el('label', null, 'По дату', el('input', { type: 'date', value: filter.to, onchange: set('to') })),
+    el('div', { class: 'card rep-filter controls' },
+      dateBox('С даты', 'from', 'r-from'), dateBox('По дату', 'to', 'r-to'),
       pick('Водитель', 'driver_id', refs.drivers.map((d) => ({ value: d.id, label: d.name }))),
       pick('Клиент', 'client_id', refs.clients.map((c) => ({ value: c.id, label: c.name }))),
       pick('Машина или прицеп', 'plate', refs.vehicles.map((v) => ({ value: v.plate, label: v.plate }))),
-      el('button', { id: 'xlsx', onclick: download }, 'Скачать Excel')),
-    el('p', { class: 'figures' }, el('b', { id: 'r-total' }, fmt(rep.total)), ' л, выгрузок: ', el('span', { id: 'r-count' }, rep.count)),
-    el('div', { class: 'columns' }, totals('По клиентам', rep.by_client), totals('По водителям', rep.by_driver), totals('По машинам', rep.by_plate), totals('По прицепам', rep.by_trailer)),
-    el('section', null, el('h2', null, 'Выгрузки'), rep.unloads.length ? el('div', { class: 'scroll' }, el('table', { id: 'unloads' },
-      el('thead', null, el('tr', null, ['Время', 'Водитель', 'Машина', 'Клиент'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Литры'), ['Счёт или оплата', 'Пломба, талон'].map((t) => el('th', null, t)), el('th', { class: 'num', title: 'По датчику ППМ через Ставтрэк сразу после выгрузки' }, 'СУГ после, %'), ['Комментарий', ''].map((t) => el('th', null, t)))),
-      el('tbody', null, rep.unloads.map((u) => el('tr', null, el('td', null, when(u.ts)), el('td', null, u.driver), el('td', null, u.plate + (u.trailer ? ' + ' + u.trailer : '')),
-        el('td', null, u.client), el('td', { class: 'num' }, fmt(u.liters)),
-        el('td', null, { pending: 'счёт нужно выставить', done: 'счёт выставлен' }[u.invoice] || (u.paid === 'no' ? el('span', { class: 'bad' }, 'не оплачено') : (u.paid === 'yes' ? 'оплачено' : ''))), el('td', null, sealText(u), u.seal_photo ? [sealText(u) ? ' · ' : '', sealLink(u.id)] : null), el('td', { class: 'num', title: u.lpg_note || null }, u.lpg_pct !== null && u.lpg_pct !== undefined ? fmt(u.lpg_pct) + ' %' : (u.lpg_note ? el('small', null, '—') : '')), el('td', null, u.comment),
-        el('td', null, me.role === 'manager' ? null : el('div', { class: 'actions' }, el('button', { onclick: () => editUnload(u) }, 'Изменить'),
-          el('button', { onclick: () => confirmBox(`Удалить выгрузку: ${u.driver}, ${u.client}, ${fmt(u.liters)} л?`, 'Удалить', () => api('/api/logist/unloads/' + u.id, 'DELETE')) }, 'Удалить'))))))))
-      : el('p', { class: 'empty' }, 'За выбранный период выгрузок нет.')));
+      el('button', { id: 'xlsx', class: 'outline', onclick: download }, navIcon('download', 'bi'), 'Скачать Excel')),
+    el('div', { class: 'rep-kpis' },
+      el('div', { class: 'rk rep-main' }, el('span', { class: 'rk-i' }, navIcon('layers')),
+        el('div', null, el('div', { class: 'v' }, el('b', { id: 'r-total' }, fmt(rep.total)), el('small', null, ' л')),
+          el('div', { class: 'k' }, 'выгрузок: ', el('span', { id: 'r-count' }, rep.count)))),
+      groupsDef.map(([id, title, icon, cls, rows, w]) => {
+        const lead = rows[0];
+        return el('button', { class: 'rep-g ' + cls, 'aria-pressed': repBreak === id ? 'true' : 'false', 'data-group': id, disabled: !rows.length,
+          title: rows.length ? 'Показать разбивку ' + title.toLowerCase() : null, onclick: () => { repBreak = repBreak === id ? null : id; render(); } },
+          navIcon(icon, 'gi'), el('div', null, el('b', null, title),
+            el('div', { class: 'v' }, rows.length ? fmt(rows.length) + ' ' + word(rows.length, ...w) : '0 л'),
+            el('div', { class: 's' }, lead ? `больше всех: ${lead.name}, ${fmt(lead.liters)} л` : 'нет выгрузок')));
+      })),
+    open ? el('div', { class: 'card rep-break', id: 'rep-break' }, el('div', { class: 'card-h' }, el('h2', null, open[1]),
+      el('button', { class: 'small', onclick: () => { repBreak = null; render(); } }, 'Скрыть')), hbars(open[4], 'rep-break-bars', rep.total)) : null,
+    el('section', { class: 'card rep-list' },
+      el('div', { class: 'card-h' }, el('h2', null, 'Выгрузки'), el('small', null, rep.unloads.length ? `${ruDay(filter.from)} — ${ruDay(filter.to)}` : 'За выбранный период выгрузок нет.')),
+      rep.unloads.length ? el('div', { class: 'scroll' }, el('table', { id: 'unloads' },
+        el('thead', null, el('tr', null, ['Время', 'Водитель', 'Машина', 'Клиент'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Литры'), ['Счёт или оплата', 'Пломба, талон'].map((t) => el('th', null, t)), el('th', { class: 'num', title: 'По датчику ППМ через Ставтрэк сразу после выгрузки' }, 'СУГ после, %'), ['Комментарий', ''].map((t) => el('th', null, t)))),
+        el('tbody', null, rep.unloads.map((u) => el('tr', null, el('td', null, when(u.ts)), el('td', null, u.driver), el('td', null, u.plate + (u.trailer ? ' + ' + u.trailer : '')),
+          el('td', null, u.client), el('td', { class: 'num' }, el('b', null, fmt(u.liters))),
+          el('td', null, { pending: el('span', { class: 'badge b-go' }, 'счёт нужно выставить'), done: el('span', { class: 'badge b-done' }, 'счёт выставлен') }[u.invoice] || (u.paid === 'no' ? el('span', { class: 'badge b-bad' }, 'не оплачено') : (u.paid === 'yes' ? el('span', { class: 'badge b-done' }, 'оплачено') : ''))),
+          el('td', null, sealText(u), u.seal_photo ? [sealText(u) ? ' · ' : '', sealLink(u.id)] : null), el('td', { class: 'num', title: u.lpg_note || null }, u.lpg_pct !== null && u.lpg_pct !== undefined ? fmt(u.lpg_pct) + ' %' : (u.lpg_note ? el('small', null, '—') : '')), el('td', null, u.comment),
+          el('td', null, me.role === 'manager' ? null : el('div', { class: 'actions' }, el('button', { onclick: () => editUnload(u) }, 'Изменить'),
+            el('button', { onclick: () => confirmBox(`Удалить выгрузку: ${u.driver}, ${u.client}, ${fmt(u.liters)} л?`, 'Удалить', () => api('/api/logist/unloads/' + u.id, 'DELETE')) }, 'Удалить'))))))))
+        : el('div', { class: 'empty-state', id: 'r-empty' }, emptyTruck(),
+          el('h3', null, 'Нет выгрузок за выбранный период'),
+          el('p', null, 'Измените параметры фильтра или выберите другой период.'),
+          el('button', { class: 'outline', onclick: pickFrom }, navIcon('cal', 'bi'), 'Выбрать другой период'))));
+}
+let repBreak = null;
+// картинка для пустого списка: газовоз контуром
+function emptyTruck() {
+  const NS = 'http://www.w3.org/2000/svg';
+  const svgEl = document.createElementNS(NS, 'svg');
+  svgEl.setAttribute('viewBox', '0 0 180 110'); svgEl.setAttribute('class', 'empty-art'); svgEl.setAttribute('aria-hidden', 'true');
+  const pth = (d, cls) => { const n = document.createElementNS(NS, 'path'); n.setAttribute('d', d); if (cls) n.setAttribute('class', cls); svgEl.append(n); };
+  pth('M14 84V56l10-16h22v44M24 44h18v12H18M46 50h6M52 40h90a16 16 0 0 1 0 32H52zM46 84h112M60 72v12M128 72v12');
+  pth('M30 92a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM98 92a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM120 92a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM150 84h12v6');
+  pth('M150 20l-6 10M164 26l-10 7M168 42h-12', 'spark');
+  return svgEl;
 }
 
 // ----- заказы -----
@@ -1126,6 +1195,8 @@ const NAV_ICONS = {
   phone: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z',
   layers: 'M12 3 2 8l10 5 10-5zM2 13l10 5 10-5M2 17.5l10 5 10-5', chat: 'M4 5h16v11H9l-5 4z', ext: 'M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5',
   cal: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', mpin: 'M12 22s-7-6.4-7-12a7 7 0 0 1 14 0c0 5.6-7 12-7 12zM12 12.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  wheel: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM3.5 10.5l6.6 1M13.9 11.5l6.6-1M12 14v7',
+  trailer: 'M2 6h17v9H2zM19 12h3M6 18a1.8 1.8 0 1 0 0-3.6A1.8 1.8 0 0 0 6 18zM12 18a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6z',
   doc: 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7', clip: 'M9 4h6v3H9zM7 5.5H5v15h14v-15h-2M9 12l2 2 4-4',
   coins: 'M12 9c4.4 0 8-1.3 8-3s-3.6-3-8-3-8 1.3-8 3 3.6 3 8 3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6',
   alert: 'M12 3 2 20h20zM12 10v4M12 17h.01', download: 'M12 4v11M7 10l5 5 5-5M4 20h16', refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',

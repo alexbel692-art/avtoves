@@ -502,6 +502,13 @@ def test_driver_app_and_logist_cabinet_in_browser(env):
         with desk.expect_download() as dl:
             desk.click("#xlsx")
         assert dl.value.suggested_filename.endswith(".xlsx")
+        desk.click(".rep-g[data-group=client]")                  # разбивка по клиентам раскрывается по нажатию
+        expect(desk.locator("#rep-break")).to_be_visible()
+        desk.screenshot(path=SHOTS / "report.png", full_page=True)
+        desk.fill("#r-from", "2001-01-01")
+        desk.fill("#r-to", "2001-01-02")
+        expect(desk.locator("#r-empty")).to_contain_text("Нет выгрузок за выбранный период")
+        desk.screenshot(path=SHOTS / "report-empty.png")
         desk.click("nav [data-tab=legs]")
         expect(desk.locator("#legs")).to_contain_text("В рейсе")
         desk.screenshot(path=SHOTS / "legs.png")
