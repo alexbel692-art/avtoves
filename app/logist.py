@@ -702,8 +702,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
         b = await body(request)
         plate, _ = norm_plate(str(b.get("plate", "")))
         direction = b.get("direction")
-        if direction not in ("arrival", "departure"):
-            raise Bad("Выберите: приехал или уехал")
+        if direction not in ("arrival", "departure", "tare"):
+            raise Bad("Выберите: приехал, уехал или пустой вес")
         if len(plate) < 6:
             raise Bad("Выберите номер вашей машины")
         trailer = norm_plate(str(b.get("trailer") or ""))[0] if b.get("trailer") else ""
@@ -718,7 +718,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 None, lambda: ctx.ctrl.fix_by_driver(dict(d), plate, direction, trailer=trailer))
         except DriverError as ex:
             raise Bad(str(ex), 409) from ex
-        t = db.trip(res["trip"]["id"])
+        t = db.trip(res["trip"]["id"]) if res.get("trip") else {}
         gas = None
         if t.get("gas_in") is not None:
             kg = t["gas_out"] if t.get("gas_out") is not None else t["gas_in"]

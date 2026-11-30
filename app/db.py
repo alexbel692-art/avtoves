@@ -121,6 +121,8 @@ class DB:
             "plate_seen,operator,trailer) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (ts, plate, conf, weight, side_in, int(auto), snapshots, source, kind,
              (driver or {}).get("id"), plate_seen, (driver or {}).get("name", ""), trailer))
+        if kind == "tare":                    # «пустой вес»: только тара машины, рейс не открывается
+            return {"weighing_id": wid, "trip": None}
         trip = None
         if plate and kind != "arrival":
             since = (datetime.now() - timedelta(hours=trip_hours)).isoformat(timespec="seconds")
@@ -213,6 +215,21 @@ class DB:
             if v:
                 return v
         return None
+
+    def undo_weighing(self, wid: int):
+        """Убрать взвешивание, записанное по ошибке (пока машина ещё на весах), и откатить рейс."""
+        w = self.q("SELECT * FROM weighings WHERE id=?", (wid,))
+        if not w:
+            return
+        tid = w[0]["trip_id"]
+        t = self.trip(tid) if tid else None
+        if t and t["w2_id"] == wid:
+            self.x("UPDATE trips SET w2_id=NULL,w2_ts=NULL,w2=NULL,gross=NULL,tare=NULL,net=NULL,direction='',"
+                   "status='open',updated=? WHERE id=?", (now_iso(), tid))
+            self.recalc_gas(tid)
+        elif t and t["w1_id"] == wid and not t["w2_id"]:
+            self.x("DELETE FROM trips WHERE id=?", (tid,))
+        self.x("DELETE FROM weighings WHERE id=?", (wid,))
 
     def set_tare_from_weighing(self, wid: int) -> dict:
         """«Это пустая машина»: вес взвешивания становится тарой в справочнике.

@@ -1557,3 +1557,67 @@ def test_gas_stock_on_bases(env):
         page.screenshot(path=SHOTS / "today.png", full_page=True)
         browser.close()
     assert errors == []
+
+
+def test_weighing_controller_reweigh_after_filling_and_tare(tmp_path):
+    """Весовая: запись водителя заменяет автоматическую без номера; заправка прямо на весах — новое
+    взвешивание без съезда; повтор того же веса не пишется; «пустой вес» сохраняет тару без рейса."""
+    from app.weighing import FIXED, FREE, WeighingController
+
+    class Scale:
+        weight = 0.0
+
+        def snapshot(self):
+            return {"connected": True, "weight": self.weight, "stable": True, "overload": False}
+
+    class IO:
+        def set_light(self, side, state, force=False):
+            pass
+
+        def ir_blocked(self):
+            return False
+
+        def pulse_barrier(self, side):
+            pass
+
+    class Tracker:
+        def best(self, *a, **k):
+            return None
+
+    db = DB(tmp_path / "w.db")
+    cfg = {"data_dir": str(tmp_path), "scale": {"min_weight": 400, "empty_weight": 200},
+           "weighing": {"auto_fix": True, "driver_mode": False, "clear_time": 0, "trip_max_hours": 24,
+                        "plate_window_sec": 60, "mode": "through"}}
+    scale = Scale()
+    c = WeighingController(cfg, scale, IO(), Tracker(), [], db)
+    c._enter_free()
+    drv = {"id": 1, "name": "Чекушин"}
+    # заехал пустым: вес записался сам, без номера (камера не прочитала) — водитель уточняет «приехал»
+    scale.weight = 13580
+    c._tick()
+    c._tick()
+    assert c.state == FIXED and db.q("SELECT plate, source FROM weighings") == [{"plate": "", "source": "auto"}]
+    c.fix_by_driver(drv, "В766КО790", "arrival", wait_sec=1)
+    rows = db.q("SELECT plate, kind, source, trip_id FROM weighings")
+    assert len(rows) == 1 and rows[0]["plate"] == "В766КО790" and rows[0]["kind"] == "arrival"
+    assert len(db.q("SELECT id FROM trips")) == 1                       # рейс от автозаписи убран
+    # тот же вес ещё раз — не пишется, понятная причина
+    with pytest.raises(DriverError, match="Приезд уже записан: 13580"):
+        c.fix_by_driver(drv, "В766КО790", "departure", wait_sec=1)
+    # заправили прямо на весах: вес изменился — «уехал» записывается без съезда
+    scale.weight = 30000
+    res = c.fix_by_driver(drv, "В766КО790", "departure", wait_sec=1)
+    t = db.trip(res["trip"]["id"])
+    assert t["status"] == "closed" and t["net"] == 16420
+    with pytest.raises(DriverError, match="Убытие уже записано"):
+        c.fix_by_driver(drv, "В766КО790", "departure", wait_sec=1)
+    # съехал, весы освободились; потом заехал пустым и записал «пустой вес» — это тара, рейса нет
+    scale.weight = 0
+    c._tick()
+    assert c.state == FREE
+    scale.weight = 13500
+    c._tick()
+    res = c.fix_by_driver(drv, "В766КО790", "tare", wait_sec=1)
+    assert res["trip"] is None and res["tare"]["tare"] == 13500
+    assert db.vehicle("В766КО790")["tare"] == 13500
+    assert db.q("SELECT kind, trip_id FROM weighings ORDER BY id DESC LIMIT 1") == [{"kind": "tare", "trip_id": None}]

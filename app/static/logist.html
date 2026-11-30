@@ -1808,7 +1808,7 @@ async function renderWeighings() {
         th('refuels', 'Топливо по ДУТ, л', 'num'), th('drop', 'Газ по весам', 'num'), th('wifi', 'Датчики СУГ'), th('camera', 'Фото'))),
       el('tbody', null, rows.map((w) => el('tr', null, el('td', null, el('span', { class: 'cell-i' }, navIcon('cal', 'ri'), when(w.ts))),
         el('td', null, el('span', { class: 'cell-i' }, navIcon('truck', 'ri'), w.plate ? w.plate + (w.trailer ? ' + ' + w.trailer : '') : '—')),
-        el('td', null, el('span', { class: 'badge ' + ({ arrival: 'b-here', departure: 'b-go' }[w.kind] || 'b-app') }, { arrival: 'Приехал на базу', departure: 'Уехал с базы' }[w.kind] || 'Взвешивание')),
+        el('td', null, el('span', { class: 'badge ' + ({ arrival: 'b-here', departure: 'b-go', tare: 'b-off' }[w.kind] || 'b-app') }, { arrival: 'Приехал на базу', departure: 'Уехал с базы', tare: 'Пустой вес (тара)' }[w.kind] || 'Взвешивание')),
         el('td', null, w.driver || (w.source === 'driver' ? '' : 'оператор')),
         el('td', { class: 'num w-kg' }, fmt(w.weight)),
         el('td', { class: 'num' }, w.fuel !== null && w.fuel !== undefined ? fmt(w.fuel) : el('small', { title: w.fuel_note || null }, w.fuel_note || '—')),

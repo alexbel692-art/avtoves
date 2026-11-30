@@ -45,6 +45,8 @@ class WeighingController:
         self.last_result: dict | None = None
         self.fixed_log: deque[tuple[str, float]] = deque(maxlen=20)   # (номер, время фиксации)
         self.fixed_cand: dict | None = None
+        self.last_wid: int | None = None          # последнее записанное взвешивание (пока машина на весах)
+        self.last_source = ""                      # кто его записал: driver / auto / operator
         self.free_since = time.time()
         self.events: deque[dict] = deque(maxlen=50)
         self.warning = ""
@@ -169,12 +171,13 @@ class WeighingController:
                                    auto, ";".join(snaps), int(self.wcfg["trip_max_hours"]),
                                    kind=direction, source=source, driver=driver, plate_seen=plate_seen,
                                    trailer=self.trailer_override)
-        trip = res["trip"]
-        kind = "второе" if trip["status"] == "closed" else "первое"
+        trip = res["trip"] or {"status": ""}
+        kind = "тара" if direction == "tare" else "второе" if trip["status"] == "closed" else "первое"
         who = f" — водитель {driver['name']}" if driver else ""
-        what = {"arrival": "приезд", "departure": "убытие"}.get(direction, f"{kind} взвешивание")
+        what = {"arrival": "приезд", "departure": "убытие", "tare": "пустой вес"}.get(direction, f"{kind} взвешивание")
         tr = f" + {self.trailer_override}" if self.trailer_override else ""
         msg = f"Зафиксировано {weight:.0f} кг, номер {plate or 'НЕ УКАЗАН'}{tr} ({what}){who}"
+        self.last_wid, self.last_source = res["weighing_id"], source
         if trip["status"] == "closed":
             msg += f", нетто {trip['net']:.0f} кг"
         self.event(msg)
@@ -184,7 +187,7 @@ class WeighingController:
         self.fixed_log.append((plate, time.time()))
         self.fixed_cand = {**cand, "plate": plate} if plate else None
         self.last_result = {**res, "plate": plate, "trailer": self.trailer_override, "weight": weight, "snapshots": snaps,
-                            "kind": kind, "ts": datetime.now().isoformat(timespec="seconds")}
+                            "kind": kind, "direction": direction, "ts": datetime.now().isoformat(timespec="seconds")}
         self._set_state(FIXED)
         self._lights_exit()
 
@@ -199,9 +202,29 @@ class WeighingController:
             with self._lock:
                 if not s["connected"]:
                     raise DriverError("нет связи с весами — обратитесь к весовщику")
-                if self.state == FIXED:
-                    raise DriverError("вес этой машины уже записан — съезжайте с весов")
                 w = s["weight"] or 0.0
+                if self.state == FIXED and w >= self.scfg["min_weight"]:
+                    last = self.last_result or {}
+                    changed = abs(w - float(last.get("weight") or 0)) >= float(self.wcfg.get("refix_kg", 100))
+                    if self.last_source != "driver" and self.last_wid:
+                        # вес записался сам (или весовщиком), а водитель уточняет, кто он и что делает:
+                        # то взвешивание убираем, записываем заново по кнопке водителя
+                        self.db.undo_weighing(self.last_wid)
+                        self.event(f"Водитель {driver['name']}: взвешивание без водителя заменено записью водителя")
+                        self.last_wid = None
+                        self._set_state(ARRIVING)
+                    elif changed:
+                        # машину заправили (или слили) прямо на весах — это новое взвешивание
+                        self.event(f"Вес изменился на весах: {last.get('weight') or 0:.0f} → {w:.0f} кг")
+                        self._set_state(ARRIVING)
+                    else:
+                        what = {"arrival": "Приезд уже записан", "departure": "Убытие уже записано",
+                                "tare": "Пустой вес уже записан"}.get(last.get("direction") or "", "Вес уже записан")
+                        raise DriverError(f"{what}: {float(last.get('weight') or 0):.0f} кг. "
+                                          "Новое взвешивание — когда вес изменится (после заправки) "
+                                          "или когда съедете с весов и заедете снова")
+                elif self.state == FIXED:
+                    raise DriverError("вес этой машины уже записан — съезжайте с весов")
                 if self.state == ARRIVING and w >= self.scfg["min_weight"]:
                     if self.io.ir_blocked():
                         why = "машина стоит не полностью на платформе — подъедьте"
@@ -215,10 +238,19 @@ class WeighingController:
                             self.event(f"Водитель {driver['name']}: выбран {plate}, а камера видит {seen} — отказ")
                             raise DriverError(f"камера видит на весах другой номер: {seen}. "
                                               f"Проверьте, что выбрана ваша машина ({plate})")
+                        if direction == "tare" and trailer and not (self.db.vehicle(plate) or {}).get("tare") \
+                                and not (self.db.vehicle(trailer) or {}).get("tare"):
+                            raise DriverError(f"пустой вес сцепки {plate} + {trailer} записать нельзя: сначала взвесьте "
+                                              "пустой тягач без прицепа (или пусть логист впишет тару тягача)")
                         self.plate_override = plate
                         self.trailer_override = trailer
                         self._fix(w, auto=False, source="driver", direction=direction, driver=driver,
                                   plate_seen=seen)
+                        if direction == "tare":
+                            try:
+                                self.last_result["tare"] = self.db.set_tare_from_weighing(self.last_wid)
+                            except ValueError as ex:
+                                raise DriverError(f"вес записан, но тара не сохранена: {ex}") from ex
                         return dict(self.last_result)
             time.sleep(0.3)
         raise DriverError(why)

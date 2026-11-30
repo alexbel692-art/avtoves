@@ -46,6 +46,7 @@
   .btns { display: grid; gap: 12px; margin-top: 14px; }
   .arrive { background: var(--blue); color: #fff; padding: 22px; font-size: 20px; }
   .leave { background: var(--ok); color: #0b0c0e; padding: 22px; font-size: 20px; }
+  .tare { background: transparent; color: var(--text); border: 2px solid #5d7290; padding: 16px; font-size: 17px; }
   .result { border-left: 4px solid var(--ok); }
   .result.bad { border-left-color: var(--bad); }
   .result .big { font-size: 30px; font-weight: 700; font-family: ui-monospace, monospace; }
@@ -111,6 +112,7 @@
   <div class="btns">
     <button class="arrive" data-dir="arrival">Приехал на базу — взвесить</button>
     <button class="leave" data-dir="departure">Уехал с базы — взвесить</button>
+    <button class="tare" data-dir="tare">Пустой вес (тара) — взвесить</button>
   </div>
 
   <div class="card result" id="result" hidden></div>
@@ -250,7 +252,7 @@ function render(d) {
   $("#today").innerHTML = d.today.length ? d.today.map(t => `
     <div class="item">
       <div class="row"><span><span class="tag ${t.kind === "arrival" ? "a" : t.kind === "departure" ? "d" : ""}">
-        ${t.kind === "arrival" ? "приезд" : t.kind === "departure" ? "убытие" : "взвешивание"}</span>
+        ${t.kind === "arrival" ? "приезд" : t.kind === "departure" ? "убытие" : t.kind === "tare" ? "тара" : "взвешивание"}</span>
         ${esc(t.ts.slice(11, 16))} · ${esc(pretty(t.plate))}${t.trailer ? " + " + esc(pretty(t.trailer)) : ""}</span><b>${kg(t.weight)} кг</b></div>
       ${t.net !== null && t.kind === "departure" ? `<div class="muted">нетто ${kg(t.net)} кг</div>` : ""}
     </div>`).join("") : `<div class="muted" style="margin-top:6px">пока нет</div>`;
@@ -292,10 +294,11 @@ document.querySelectorAll("[data-dir]").forEach(b => b.onclick = async () => {
       res.className = "card result";
       const g = r.gas;
       res.innerHTML = `
-        <div class="muted">${r.direction === "arrival" ? "Приезд записан" : "Убытие записано"} · ${esc(r.ts.replace("T", " ").slice(0, 16))}</div>
+        <div class="muted">${{ arrival: "Приезд записан", departure: "Убытие записано", tare: "Пустой вес записан" }[r.direction]} · ${esc(r.ts.replace("T", " ").slice(0, 16))}</div>
         <div class="big">${kg(r.weight)} кг</div>
-        <div>${esc(pretty(r.plate))}${r.trailer ? " + прицеп " + esc(pretty(r.trailer)) : ""} · рейс №${r.trip.id}</div>
-        ${r.trip.status === "closed" ? `<div>Нетто: <b>${kg(r.trip.net)} кг</b></div>` : ""}
+        <div>${esc(pretty(r.plate))}${r.trailer ? " + прицеп " + esc(pretty(r.trailer)) : ""}${r.trip ? ` · рейс №${r.trip.id}` : ""}</div>
+        ${r.tare && r.tare.tare ? `<div>Тара ${esc(pretty(r.tare.plate))} в справочнике: <b>${kg(r.tare.tare)} кг</b></div>` : ""}
+        ${r.trip && r.trip.status === "closed" ? `<div>Нетто: <b>${kg(r.trip.net)} кг</b></div>` : ""}
         ${g ? `<div class="muted">Газ: ${g.out_kg !== null ? `${g.action} ${kg(Math.abs(g.delta_kg))} кг` : `в машине ${kg(g.in_kg)} кг`}</div>` : ""}
         ${r.photo ? `<img src="${esc(r.photo)}" alt="фото машины">` : ""}
         <div class="muted" style="margin-top:8px">Можно съезжать с весов, когда загорится зелёный.</div>`;

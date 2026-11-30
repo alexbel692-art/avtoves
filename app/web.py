@@ -613,8 +613,8 @@ h2{{margin:0 0 12px}}img{{height:60px;margin:6px 6px 0 0}}.n{{font-size:22px;fon
         b = await request.json()
         plate, _ = norm_plate(str(b.get("plate", "")))
         direction = b.get("direction")
-        if direction not in ("arrival", "departure"):
-            return JSONResponse({"error": "выберите: приехал или уехал"}, 400)
+        if direction not in ("arrival", "departure", "tare"):
+            return JSONResponse({"error": "выберите: приехал, уехал или пустой вес"}, 400)
         if len(plate) < 6:
             return JSONResponse({"error": "выберите номер вашей машины"}, 400)
         trailer = norm_plate(str(b.get("trailer") or ""))[0] if b.get("trailer") else ""
@@ -628,12 +628,14 @@ h2{{margin:0 0 12px}}img{{height:60px;margin:6px 6px 0 0}}.n{{font-size:22px;fon
             res = await loop.run_in_executor(None, lambda: ctx.ctrl.fix_by_driver(d, plate, direction, trailer=trailer))
         except DriverError as ex:
             return JSONResponse({"error": str(ex)}, 409)
-        t = db.trip(res["trip"]["id"])
+        t = db.trip(res["trip"]["id"]) if res.get("trip") else None
+        tare = res.get("tare") or {}
         return JSONResponse({
             "ok": True, "weight": res["weight"], "ts": res["ts"], "plate": res["plate"], "trailer": trailer,
             "direction": direction,
-            "trip": {"id": t["id"], "status": t["status"], "w1": t["w1"], "w2": t["w2"], "net": t["net"]},
-            "gas": gas_info(t) if gas_cfg()["enabled"] else None,
+            "trip": {"id": t["id"], "status": t["status"], "w1": t["w1"], "w2": t["w2"], "net": t["net"]} if t else None,
+            "tare": {"plate": tare.get("plate"), "tare": tare.get("tare")} if tare else None,
+            "gas": gas_info(t) if t and gas_cfg()["enabled"] else None,
             "photo": _photo(";".join(res.get("snapshots") or []), request.headers.get("x-driver-token", "")),
         })
 
