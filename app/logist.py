@@ -1474,6 +1474,9 @@ def build_routes(ctx, public: bool) -> list[Route]:
             "failed_orders": [] if owner else failed_orders(),
             "new_clients": [] if owner else db.q("SELECT id, name FROM clients WHERE reviewed=0 AND active=1 ORDER BY name"),
             "count": notice_count(owner),
+            "invoice_counts": {k: db.q(f"SELECT COUNT(*) AS n FROM unloads u JOIN clients c ON c.id=u.client_id "
+                                       f"WHERE u.deleted IS NULL AND u.invoice=?{mine}", (k, *margs))[0]["n"]
+                               for k in ("pending", "done")},
         })
 
     def manager_owns(u: dict, uid: str):
