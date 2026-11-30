@@ -25,7 +25,9 @@ DEFAULTS = {"enabled": False, "url": "https://wiafleet.online/api", "email": "",
             # литров топлива, которые уже есть в таре ТС из справочника (0 — тара без топлива)
             "fuel_in_tare_l": 0,
             # по каким словам в названии датчика узнать показания СУГ в цистерне
-            "lpg_words": "СУГ, ППМ, газ, жидк, продукт, уровень, плотн"}
+            "lpg_words": "СУГ, ППМ, газ, жидк, продукт, уровень, плотн",
+            # какие датчики считать топливом в баках (названия через запятую); пусто — программа выбирает сама
+            "fuel_names": ""}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS st_links (plate TEXT PRIMARY KEY, device_id INTEGER NOT NULL);
@@ -74,17 +76,22 @@ def lpg_pct(readings: list[dict], tanks: dict) -> float | None:
     Датчик в % — берётся как есть; в литрах — делится на объём цистерны из справочника ТС.
     Бочка (прицеп) важнее машины: газ везут в ней."""
     order = sorted(readings, key=lambda r: r.get("src") != "прицеп")
-    for r in order:
-        v, unit, name = r.get("value"), str(r.get("unit") or "").lower(), str(r.get("name") or "").lower()
-        if not isinstance(v, (int, float)) or isinstance(v, bool):
-            continue
-        if "%" in unit or ("%" in name and not unit):
-            if 0 <= v <= 110:
-                return round(float(v), 1)
-        elif unit in ("л", "l", "литр", "литры", "литров") or "объ" in name:
+    nums = [r for r in order if isinstance(r.get("value"), (int, float)) and not isinstance(r.get("value"), bool)]
+    is_pct = lambda r: "%" in str(r.get("unit") or "") or ("%" in str(r.get("name") or "") and not r.get("unit")) \
+        or "процент" in str(r.get("name") or "").lower()          # noqa: E731
+    # процент СУГ — главный: объём жидкости в расчёт идёт, только если датчика процента нет вовсе
+    pct = [r for r in nums if is_pct(r)]
+    for r in pct:
+        if 0 <= r["value"] <= 110:
+            return round(float(r["value"]), 1)
+    if pct:
+        return None
+    for r in nums:
+        unit, name = str(r.get("unit") or "").lower(), str(r.get("name") or "").lower()
+        if unit in ("л", "l", "литр", "литры", "литров") or "объ" in name:
             tank = tanks.get(r.get("src"))
-            if tank and v >= 0:
-                return round(float(v) / float(tank) * 100, 1)
+            if tank and r["value"] >= 0:
+                return round(float(r["value"]) / float(tank) * 100, 1)
     return None
 
 
@@ -100,6 +107,10 @@ class Stavtrack:
             cols = {r[1] for r in db.conn.execute("PRAGMA table_info(weigh_fuel)")}
             if "lpg" not in cols:
                 db.conn.execute("ALTER TABLE weigh_fuel ADD COLUMN lpg TEXT NOT NULL DEFAULT ''")
+            # взвешивания до этой версии могли записать ДУТ вместе с датчиком цистерны — их пересчитаем (repair_old_fuel)
+            if not db.conn.execute("SELECT 1 FROM kv WHERE key='fuel_fix_upto'").fetchone():
+                top = db.conn.execute("SELECT MAX(weighing_id) FROM weigh_fuel").fetchone()[0] or 0
+                db.conn.execute("INSERT INTO kv(key, value) VALUES('fuel_fix_upto', ?)", (str(top),))
             db.conn.commit()
         self.lock = threading.Lock()
         self.token = None
@@ -271,11 +282,48 @@ class Stavtrack:
         pos = next((p for p in pos if p.get("deviceId") == dev["id"]), pos[0] if pos else None)
         return self.fuel_of(dev, pos)
 
+    def fuel_parts(self, dev: dict, pos: dict | None) -> list[dict]:
+        """Все датчики устройства с типом «топливо» и решение, считать ли их топливом в баках.
+        В Ставтрэке тип «топливо» часто стоит и у датчиков цистерны (уровень/объём СУГ): такие не считаем —
+        по названию (настройка «Слова датчиков СУГ»), по единице м³ и если значение повторяет датчик цистерны.
+        Если в настройках перечислены названия датчиков топлива — берутся ровно они."""
+        values = (pos or {}).get("sensorsAttributes") or {}
+        sensors = self.sensors(dev["id"])
+        names = [n.strip().lower() for n in str(self.settings().get("fuel_names") or "").split(",") if n.strip()]
+        allowed = {s_["id"] for s_ in self.fuel_sensors(dev["id"])}
+        # числовые показания НЕ топливных датчиков: если «топливный» датчик повторяет одно из них — это цистерна
+        others = []
+        for s_ in sensors:
+            if s_.get("type") == "fuel":
+                continue
+            _, v = self._value(values, s_)
+            v = clean(v)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) > 1:
+                others.append((str(s_.get("name") or ""), float(v)))
+        out = []
+        for s_ in sensors:
+            if s_.get("type") != "fuel":
+                continue
+            name = str(s_.get("name") or s_.get("param") or "ДУТ")
+            _, v = self._value(values, s_)
+            v = clean(v)
+            num = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+            twin = next((n for n, ov in others if num is not None and abs(num) > 1 and abs(num - ov) <= max(0.5, abs(ov) * 0.002)), None)
+            if names:
+                use, why = name.lower() in names, "" if name.lower() in names else "не в списке датчиков топлива"
+            elif s_["id"] not in allowed:
+                use, why = False, "датчик цистерны (по названию)"
+            elif twin:
+                use, why = False, f"повторяет «{twin}» — это цистерна"
+            else:
+                use, why = True, ""
+            out.append({"name": name, "value": num, "use": use, "why": why, "twin": twin})
+        return out
+
     def fuel_of(self, dev: dict, pos: dict | None) -> dict:
         s = self.settings()
-        sensors = self.fuel_sensors(dev["id"])
         if not pos:
-            return {"liters": None, "pos_time": None, "age_s": None, "raw": {}, "note": "нет данных от трекера"}
+            return {"liters": None, "pos_time": None, "age_s": None, "raw": {}, "note": "нет данных от трекера", "parts": []}
         values = pos.get("sensorsAttributes") or {}
         when = pos.get("deviceTime") or pos.get("satTime")
         age = None
@@ -287,27 +335,72 @@ class Stavtrack:
                 age = int((datetime.now(timezone.utc) - moment).total_seconds())
             except ValueError:
                 pass
-        out = {"liters": None, "pos_time": when, "age_s": age, "raw": values, "device": dev["name"], "note": ""}
-        if not sensors:
-            out["note"] = "у устройства нет топливного датчика"
+        parts = self.fuel_parts(dev, pos)
+        out = {"liters": None, "pos_time": when, "age_s": age, "raw": values, "device": dev["name"], "note": "", "parts": parts}
+        used = [p for p in parts if p["use"]]
+        if not used:
+            out["note"] = "у устройства нет топливного датчика" if not parts else "нет датчика топлива в баках (только датчики цистерны)"
             return out
-        total, found = 0.0, 0
-        for sensor in sensors:
-            _, v = self._value(values, sensor)
-            v = clean(v)
-            if isinstance(v, (int, float)) and not isinstance(v, bool):
-                total += float(v)
-                found += 1
+        found = [p for p in used if p["value"] is not None]
         if not found:
             out["note"] = "в данных трекера нет показания ДУТ"
             return out
-        if found < len(sensors):
-            out["note"] = f"показания есть только у {found} из {len(sensors)} ДУТ"
+        if len(found) < len(used):
+            out["note"] = f"показания есть только у {len(found)} из {len(used)} ДУТ"
             return out
-        out["liters"] = round(total, 1)
+        out["liters"] = round(sum(p["value"] for p in found), 1)
         if age is None or age > float(s["max_age_min"]) * 60:
             out["note"] = "данные трекера устарели" if age is not None else "неизвестно время данных трекера"
         return out
+
+    def repair_old_fuel_quietly(self):
+        """Для фонового запуска: Ставтрэк недоступен или неверный пароль — просто попробуем в следующий раз."""
+        try:
+            self.repair_old_fuel()
+        except StError as ex:
+            log.warning("ДУТ старых взвешиваний не пересчитан: %s", ex)
+        except Exception:  # noqa: BLE001
+            log.exception("Не удалось пересчитать ДУТ старых взвешиваний")
+
+    def repair_old_fuel(self) -> int:
+        """Взвешивания, записанные до исправления: ДУТ мог включать датчик цистерны («топливо» в Ставтрэке,
+        но повторяет объём СУГ). Вычитаем из них показание этого датчика цистерны, сохранённое при взвешивании,
+        и пересчитываем газ по весам. Каждое взвешивание правится один раз. Возвращает, сколько исправлено."""
+        if not self.ready():
+            return 0
+        upto = int((self.db.q("SELECT value FROM kv WHERE key='fuel_fix_upto'") or [{"value": "0"}])[0]["value"])
+        fixed, trips = 0, set()
+        positions = self.positions()
+        for link in self.db.q("SELECT DISTINCT plate FROM weigh_fuel WHERE weighing_id<=? AND liters IS NOT NULL "
+                              "AND note NOT LIKE '%пересчитано%'", (upto,)):
+            dev = self.device_for(link["plate"])
+            if not dev:
+                continue
+            twins = {p["twin"] for p in self.fuel_parts(dev, positions.get(dev["id"])) if not p["use"] and p["twin"]}
+            if not twins:
+                continue
+            for r in self.db.q("SELECT * FROM weigh_fuel WHERE plate=? AND weighing_id<=? AND liters IS NOT NULL "
+                               "AND note NOT LIKE '%пересчитано%'", (link["plate"], upto)):
+                try:
+                    lpg = json.loads(r["lpg"] or "[]")
+                except ValueError:
+                    continue
+                sub = sum(float(x["value"]) for x in lpg if x.get("name") in twins
+                          and isinstance(x.get("value"), (int, float)) and not isinstance(x.get("value"), bool))
+                if sub <= 0 or r["liters"] - sub < 0:
+                    continue
+                note = (r["note"] + "; " if r["note"] else "") + f"пересчитано: без датчика цистерны ({', '.join(sorted(twins))})"
+                self.db.x("UPDATE weigh_fuel SET liters=?, note=? WHERE weighing_id=?",
+                          (round(r["liters"] - sub, 1), note, r["weighing_id"]))
+                fixed += 1
+                w = self.db.q("SELECT trip_id FROM weighings WHERE id=?", (r["weighing_id"],))
+                if w and w[0]["trip_id"]:
+                    trips.add(w[0]["trip_id"])
+        for tid in trips:
+            self.db.recalc_gas(tid)
+        if fixed:
+            log.info("ДУТ пересчитан у %s взвешиваний (без датчиков цистерны)", fixed)
+        return fixed
 
     # ---- показания датчиков СУГ (уровень, объём, масса в цистерне) машины и её бочки
     def lpg_readings(self, plate: str, trailer: str = "") -> list[dict]:

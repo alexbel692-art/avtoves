@@ -445,6 +445,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
     if getattr(ctx, "stavtrack", None) is None:
         ctx.stavtrack = Stavtrack(db)
         db.on_weighing = getattr(db, "on_weighing", []) + [ctx.stavtrack.on_weighing]
+        threading.Thread(target=ctx.stavtrack.repair_old_fuel_quietly, name="stavtrack-repair", daemon=True).start()
     stv = ctx.stavtrack
     if getattr(ctx, "routing", None) is None:
         ctx.routing = Routing(db)
@@ -2197,7 +2198,10 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 new[key] = val
             if "lpg_words" in b:
                 new["lpg_words"] = text(b.get("lpg_words"), "Слова датчиков СУГ", 300, False)
+            if "fuel_names" in b:
+                new["fuel_names"] = text(b.get("fuel_names"), "Датчики топлива", 300, False)
             stv.save(new)
+            threading.Thread(target=stv.repair_old_fuel_quietly, name="stavtrack-repair", daemon=True).start()
             if "fuel_in_tare_l" in new:            # пересчитать газ в рейсах с учтённым топливом
                 for t in db.q("SELECT id FROM trips WHERE fuel1_l IS NOT NULL OR fuel2_l IS NOT NULL"):
                     db.recalc_gas(t["id"])
@@ -2223,6 +2227,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 rows.append({"plate": v["plate"], "kind": v.get("kind") or "", "device": f.get("device") or "",
                              "device_id": dev["id"] if dev else None, "liters": f["liters"],
                              "age_s": f["age_s"], "note": note,
+                             "parts": [{"name": p["name"], "value": p["value"], "use": p["use"], "why": p["why"]}
+                                       for p in f.get("parts") or []],
                              "readings": stv.readings(dev["id"], all_pos.get(dev["id"])) if dev else [],
                              "sensors": sorted(str(k) for k in (f.get("raw") or {}))[:30],
                              "linked": bool(db.q("SELECT 1 FROM st_links WHERE plate=?", (v["plate"],)))})

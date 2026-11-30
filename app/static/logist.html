@@ -2075,6 +2075,7 @@ async function renderStavtrack() {
     { name: 'fuel_density', label: 'Плотность топлива, кг/л', value: s.fuel_density, inputmode: 'decimal' },
     { name: 'fuel_in_tare_l', label: 'Сколько литров топлива уже входит в тару машин (0 — тара без топлива)', value: s.fuel_in_tare_l, inputmode: 'decimal' },
     { name: 'lpg_words', label: 'Датчики СУГ: слова в названии через запятую', value: s.lpg_words },
+    { name: 'fuel_names', label: 'Датчики топлива в баках: точные названия через запятую (пусто — программа выбирает сама)', value: s.fuel_names || '' },
     { name: 'max_age_min', label: 'Не учитывать данные трекера старше, минут', value: s.max_age_min, inputmode: 'numeric' },
   ], 'Сохранить', async (v) => { await api('/api/logist/stavtrack', 'POST', { ...v, enabled: v.enabled === '1' }); stCheck = null; });
   const check = async () => {
@@ -2123,7 +2124,10 @@ async function renderStavtrack() {
       el('tbody', null, stCheck.vehicles.map((v) => el('tr', null, el('td', null, v.plate), el('td', null, v.device || el('span', { class: 'bad' }, 'не найдено')),
         el('td', { class: 'num' }, v.device_id === null ? '' : v.device_id),
         el('td', { class: 'num' }, v.liters === null ? '' : fmt(v.liters)),
-        el('td', null, v.note, v.readings.length ? [v.note ? el('br') : null, el('small', null, v.readings.map((x) => x.name + ': ' + sensorValue(x)).join('; '))]
+        el('td', null, v.note, (v.parts || []).length ? [v.note ? el('br') : null, el('small', { class: 'fuel-parts' },
+          'ДУТ: ', v.parts.map((p, i) => [i ? '; ' : '', el('span', { class: p.use ? 'good' : 'bad' }, p.name + (p.value === null ? '' : ' ' + fmt(p.value))),
+            p.use ? ' — считается' : ' — не считается: ' + p.why]))] : null,
+          v.readings.length ? [v.note ? el('br') : null, el('small', null, v.readings.map((x) => x.name + ': ' + sensorValue(x)).join('; '))]
           : v.sensors.length ? [v.note ? el('br') : null, el('small', null, 'Датчики в данных: ' + v.sensors.join(', '))] : null),
         el('td', null, el('button', { onclick: () => link(v) }, 'Выбрать устройство'))))))) : null);
 }

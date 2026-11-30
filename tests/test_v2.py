@@ -714,6 +714,9 @@ class FakeWiaFleet:
             return JSONResponse([{"id": 5, "deviceId": 11, "name": "ДУТ бак", "type": "fuel", "param": "fuel1", "unit": "л", "orderId": 1},
                                  # в Ставтрэке объём газа в цистерне тоже заведён с типом «топливо» — в ДУТ он не входит
                                  {"id": 8, "deviceId": 11, "name": "Объем жидкости, м3", "type": "fuel", "param": "vol", "visible": False},
+                                 # и ещё один «топливный» датчик, который на деле повторяет объём газа (другое название)
+                                 {"id": 14, "deviceId": 11, "name": "ДУТ 2", "type": "fuel", "param": "lls2", "visible": False},
+                                 {"id": 15, "deviceId": 11, "name": "Объем СУГ, л", "type": "arbitrary", "param": "lpgv", "visible": False},
                                  {"id": 6, "deviceId": 11, "name": "Зажигание", "type": "ignition", "param": "ign", "orderId": 2},
                                  {"id": 7, "deviceId": 11, "name": "Служебный", "type": "voltage", "param": "pwr", "visible": False}])
 
@@ -723,7 +726,7 @@ class FakeWiaFleet:
             when = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=self.age_min)
             mine = {"deviceId": 11, "deviceTime": when.isoformat(timespec="seconds") + "Z", "latitude": 45.04,
                     "longitude": 41.97, "speed": 62.4, "address": "Ставрополь, ул. Ленина",
-                    "sensorsAttributes": {"ДУТ бак": self.fuel, "Зажигание": True, "Объем жидкости, м3": 361.55}}
+                    "sensorsAttributes": {"ДУТ бак": self.fuel, "Зажигание": True, "Объем жидкости, м3": 361.55, "ДУТ 2": 1887.63, "Объем СУГ, л": 1887.63}}
             other = {"deviceId": 12, "deviceTime": "2026-01-01T00:00:00Z", "latitude": 45.3, "longitude": 42.5,
                      "sensorsAttributes": {}}
             barrel = {"deviceId": 13, "deviceTime": mine["deviceTime"], "latitude": 45.04, "longitude": 41.97,
@@ -737,7 +740,7 @@ class FakeWiaFleet:
             when = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=self.age_min)
             return JSONResponse([{"deviceId": 11, "deviceTime": when.isoformat(timespec="seconds") + "Z",
                                   "latitude": 45.0, "longitude": 42.0,
-                                  "sensorsAttributes": {"ДУТ бак": self.fuel, "Зажигание": True, "Объем жидкости, м3": 361.55}}])
+                                  "sensorsAttributes": {"ДУТ бак": self.fuel, "Зажигание": True, "Объем жидкости, м3": 361.55, "ДУТ 2": 1887.63, "Объем СУГ, л": 1887.63}}])
 
         app = Starlette(routes=[Route("/api/session/token", token, methods=["POST"]), Route("/api/devices", devices),
                                 Route("/api/devices/{d:int}/sensors", sensors), Route("/api/positions", positions)])
@@ -770,10 +773,13 @@ def test_fuel_sensor_from_stavtrack_corrects_reconciliation(env):
     assert "vehicles" in check, check
     assert check["vehicles"] == [
         {"plate": "АВ123477", "kind": "trailer", "device": "Бочка АВ1234 77", "device_id": 13, "liters": None, "age_s": check["vehicles"][0]["age_s"],
-         "note": "", "readings": [{"name": "Уровень ППМ", "type": "arbitrary", "value": 63.46, "unit": "%"}, {"name": "Плотность", "type": "arbitrary", "value": None, "unit": ""}], "sensors": ["user_param4_4", "Плотность", "Уровень ППМ"], "linked": False},
+         "note": "", "parts": [], "readings": [{"name": "Уровень ППМ", "type": "arbitrary", "value": 63.46, "unit": "%"}, {"name": "Плотность", "type": "arbitrary", "value": None, "unit": ""}], "sensors": ["user_param4_4", "Плотность", "Уровень ППМ"], "linked": False},
         {"plate": "Т100АА26", "kind": "tractor", "device": "Вольво T100AA26", "device_id": 11, "liters": 400.0, "age_s": check["vehicles"][1]["age_s"],
-         "note": "", "readings": [{"name": "ДУТ бак", "type": "fuel", "value": 400.0, "unit": "л"}, {"name": "Зажигание", "type": "ignition", "value": True, "unit": ""}],
-         "sensors": ["ДУТ бак", "Зажигание", "Объем жидкости, м3"], "linked": False}]
+         "note": "", "parts": [{"name": "ДУТ бак", "value": 400.0, "use": True, "why": ""},
+                               {"name": "Объем жидкости, м3", "value": 361.55, "use": False, "why": "датчик цистерны (по названию)"},
+                               {"name": "ДУТ 2", "value": 1887.63, "use": False, "why": "повторяет «Объем СУГ, л» — это цистерна"}],
+         "readings": [{"name": "ДУТ бак", "type": "fuel", "value": 400.0, "unit": "л"}, {"name": "Зажигание", "type": "ignition", "value": True, "unit": ""}],
+         "sensors": ["ДУТ 2", "ДУТ бак", "Зажигание", "Объем СУГ, л", "Объем жидкости, м3"], "linked": False}]
 
     t0 = datetime.now() - timedelta(hours=6)
     weigh(ctx, public, token, "arrival", 15000, t0)
@@ -804,6 +810,22 @@ def test_fuel_sensor_from_stavtrack_corrects_reconciliation(env):
     [leg] = call(public, "/api/logist/legs" + q, token=logist)[1]
     assert (leg["out_l"], leg["in_l"], leg["scale_l"], leg["diff_l"], leg["status"]) == (25000, 844, 24156, 156, "ok")
     call(public, "/api/logist/stavtrack", "POST", {**cfg, "password": "", "fuel_in_tare_l": "0"}, ctx.admin)
+
+    # Взвешивание, записанное до исправления: ДУТ сложился с «ДУТ 2» (повтор объёма газа в цистерне).
+    # Пересчёт вычитает сохранённое при взвешивании показание «Объем СУГ, л» и пересчитывает газ — один раз.
+    last = ctx.db.q("SELECT w.id, w.trip_id FROM weighings w ORDER BY w.id DESC LIMIT 1")[0]
+    gas_before = ctx.db.trip(last["trip_id"])["gas_in"]
+    ctx.db.x("UPDATE weigh_fuel SET liters=2187.6, lpg=? WHERE weighing_id=?",
+             (json.dumps([{"name": "Объем СУГ, л", "type": "arbitrary", "value": 1887.63, "unit": "", "src": "машина"}]), last["id"]))
+    ctx.db.recalc_gas(last["trip_id"])
+    assert ctx.db.trip(last["trip_id"])["gas_in"] < gas_before - 1000          # было: газ ушёл в минус из-за «топлива»
+    ctx.db.x("UPDATE kv SET value=? WHERE key='fuel_fix_upto'", (str(last["id"]),))
+    ctx.stavtrack.positions_cache = (0.0, {})
+    assert ctx.stavtrack.repair_old_fuel() == 1
+    row = ctx.db.q("SELECT liters, note FROM weigh_fuel WHERE weighing_id=?", (last["id"],))[0]
+    assert row["liters"] == 300.0 and "пересчитано" in row["note"]
+    assert ctx.db.trip(last["trip_id"])["gas_in"] == gas_before
+    assert ctx.stavtrack.repair_old_fuel() == 0                                 # второй раз не вычитает
 
     # Карта: машина, её водитель, прицеп, заказы и топливо
     today_l = 24000.0 if (t0 + timedelta(hours=2)).date() == datetime.now().date() else 0      # прогон сразу после полуночи
@@ -1621,3 +1643,13 @@ def test_weighing_controller_reweigh_after_filling_and_tare(tmp_path):
     assert res["trip"] is None and res["tare"]["tare"] == 13500
     assert db.vehicle("В766КО790")["tare"] == 13500
     assert db.q("SELECT kind, trip_id FROM weighings ORDER BY id DESC LIMIT 1") == [{"kind": "tare", "trip_id": None}]
+
+
+def test_lpg_percent_comes_from_percent_sensor():
+    """СУГ в цистерне — по датчику процента; «Объем жидкости» (объём газа) идёт в расчёт, только если процента нет."""
+    from app.stavtrack import lpg_pct
+    vol = {"name": "Объем жидкости, м3", "value": 1887.63, "unit": "", "src": "машина"}
+    pct = {"name": "Процент СУГ", "value": 8.24, "unit": "", "src": "машина"}
+    assert lpg_pct([vol, pct], {"машина": 20000}) == 8.2            # объём стоит первым — всё равно берётся процент
+    assert lpg_pct([vol], {"машина": 20000}) == 9.4                 # процента нет — из объёма и объёма цистерны
+    assert lpg_pct([vol, {**pct, "value": None}], {"машина": 20000}) == 9.4
