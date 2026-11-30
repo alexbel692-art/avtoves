@@ -135,7 +135,11 @@ html.dark .rf-kpi { background:linear-gradient(180deg,#123166,#0c2147); }
 .w-card th { font-weight:600; font-size:13px; padding:12px 10px; white-space:normal; line-height:1.2; } .w-card td { padding:12px 10px; vertical-align:middle; }
 .w-card .badge { white-space:nowrap; } .w-card td:first-child .cell-i { white-space:normal; max-width:120px; }
 .thi svg.ri { flex:none; }
-.w-card td.gas-cell { white-space:normal; } .w-card td.gas-cell small { display:inline-block; max-width:130px; line-height:1.25; }
+.w-card td.gas-cell { white-space:normal; min-width:120px; }
+.gas-box { display:grid; gap:2px; justify-items:end; } .gas-box > div { display:flex; gap:6px; align-items:baseline; white-space:nowrap; }
+.gas-box > div small { color:var(--muted); font-size:12px; } .gas-box b { font-size:15px; }
+.gas-box > small { font-size:11.5px; } .gas-box .muted { color:var(--muted); }
+.w-card small.fuel-note { display:block; max-width:170px; margin-left:auto; white-space:normal; line-height:1.25; color:var(--muted); font-size:12px; }
 .w-card td.lpg-cell { min-width:90px; }
 .thi { display:inline-flex; align-items:center; gap:8px; } .w-card th.num .thi { justify-content:flex-end; }
 .cell-i { display:inline-flex; align-items:center; gap:10px; } .cell-i svg.ri { width:20px; height:20px; color:var(--muted); }
@@ -1826,9 +1830,12 @@ async function renderWeighings() {
         el('td', null, w.driver || (w.source === 'driver' ? '' : 'оператор')),
         el('td', { class: 'num w-kg' }, fmt(w.weight)),
         el('td', { class: 'num' }, w.fuel !== null && w.fuel !== undefined ? fmt(w.fuel)
-          : w.fuel_used !== null && w.fuel_used !== undefined ? [el('span', { title: 'ДУТ ближайшего взвешивания этой машины' }, '≈ ' + fmt(w.fuel_used)), el('br'), el('small', null, (w.fuel_note || 'нет ДУТ') + ' — взят ДУТ соседнего взвешивания')]
+          : w.fuel_used !== null && w.fuel_used !== undefined ? [el('span', { title: 'ДУТ ближайшего взвешивания этой машины' }, '≈ ' + fmt(w.fuel_used)), el('small', { class: 'fuel-note' }, w.fuel_note || 'нет ДУТ', el('br'), 'взят ДУТ соседнего взвешивания')]
           : el('small', { title: w.fuel_note || null }, w.fuel_note || '—')),
-        el('td', { class: 'num gas-cell' }, w.gas ? [fmt(w.gas.l) + ' л', el('br'), el('small', null, fmt(w.gas.kg) + ' кг' + (w.gas.fuel_counted ? ', без топлива' : ', топливо не учтено'))] : el('small', null, 'нет тары')),
+        el('td', { class: 'num gas-cell' }, w.gas ? el('div', { class: 'gas-box' },
+          el('div', null, el('small', null, 'чистый вес'), el('b', null, fmt(w.gas.kg) + ' кг')),
+          el('div', null, el('small', null, 'объём'), el('b', null, fmt(w.gas.l) + ' л')),
+          el('small', { class: w.gas.fuel_counted ? 'muted' : 'bad' }, w.gas.fuel_counted ? 'топливо вычтено' : 'топливо не учтено')) : el('small', null, w.kind === 'tare' ? 'это тара машины' : 'нет тары')),
         el('td', { class: 'lpg-cell' }, w.lpg_pct !== null && w.lpg_pct !== undefined ? [el('b', { class: 'lpg-pct' }, fmt(w.lpg_pct) + ' %'), el('br')] : null, w.lpg.length ? w.lpg.map((x, i) => [i ? el('br') : null, (x.src === 'прицеп' ? 'Бочка: ' : '') + x.name + ': ', el('b', null, sensorValue(x))]) : el('small', null, '—')),
         el('td', null, w.photos.length ? el('button', { class: 'ph-btn', onclick: () => showPhotos(w) }, navIcon('image', 'bi'), 'Смотреть (' + w.photos.length + ')') : el('span', { class: 'bad' }, 'нет фото')))))))
       : el('div', { class: 'card' }, el('div', { class: 'empty-state' }, emptyTruck(), el('h3', null, 'Взвешиваний нет'), el('p', null, 'За эти дни машины на весы не заезжали. Выберите другие даты.'))));
