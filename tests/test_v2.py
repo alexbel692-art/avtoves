@@ -1699,3 +1699,56 @@ def test_weighing_without_dut_takes_nearest_dut(tmp_path):
     t = db.trip(a["trip"]["id"])
     assert (t["fuel1_l"], t["fuel2_l"], t["gas_in"], t["gas_out"]) == (200.0, 200.0, 832.0, 16832.0)
     assert db.fill_missing_fuel() == 0
+
+
+def test_gas_by_vehicle_ledger(env):
+    """«Газ по машинам»: взвешивания, выгрузки и дозаправки по машине с остатком в цистерне после каждой."""
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    token = driver_token(public)
+    ctx.db.save_vehicle({"plate": "Т100АА26", "tare": 9000, "kind": "tractor"})
+    ctx.db.save_vehicle({"plate": "АВ123477", "tare": 6000, "kind": "trailer"})
+    day = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    if datetime.now().hour < 1:                     # прогон сразу после полуночи — берём вчера
+        day -= timedelta(days=1)
+
+    def weighed(direction, kg, hour):
+        weigh(ctx, public, token, direction, kg, day + timedelta(hours=hour))
+        ctx.db.x("UPDATE weighings SET ts=? WHERE id=(SELECT MAX(id) FROM weighings)",
+                 ((day + timedelta(hours=hour)).isoformat(timespec="seconds"),))
+    weighed("arrival", 15000, 0.1)                  # пустая: газа 0
+    weighed("departure", 28500, 0.2)                # 13 500 кг = 25 000 л
+    unload(public, token, "g1", 5000, day + timedelta(hours=0.3))
+    ctx.db.x("INSERT INTO refuels(id, driver_id, driver, plate, station, liters, ts, created) VALUES(?,?,?,?,?,?,?,?)",
+             ("r1", 1, "Иванов Сергей", "Т100АА26", "АГЗС Север", 1000, (day + timedelta(hours=0.4)).isoformat(timespec="seconds"),
+              datetime.now().isoformat(timespec="seconds")))
+    unload(public, token, "g2", 6000, day + timedelta(hours=0.5))
+    weighed("arrival", 15000 + 8046, 0.6)          # по расчёту 15 000 л, весы — 14 900 л
+    from urllib.parse import quote
+    q = f"?plate={quote('Т100АА26')}&from={day:%Y-%m-%d}&to={day:%Y-%m-%d}"
+    r = call(public, "/api/logist/vehicle-gas" + q, token=logist)[1]
+    assert [(e["type"], e.get("delta_l"), e.get("scale_l"), e["balance_l"]) for e in r["rows"]] == [
+        ("arrival", None, 0, 0), ("departure", 25000, 25000, 25000), ("unload", -5000, None, 20000),
+        ("refuel", 1000, None, 21000), ("unload", -6000, None, 15000), ("arrival", None, 14900, 14900)]
+    assert r["rows"][-1]["diff_l"] == -100
+    assert r["totals"] == {"opening_l": None, "closing_l": 14900, "loaded_l": 25000, "refueled_l": 1000,
+                           "unloaded_l": 11000, "through_l": 26000, "diff_l": -100}
+    assert call(public, "/api/logist/vehicle-gas" + q, token=token)[0] == 401
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 1366, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(public + "/logist#gascar")
+        page.fill("#l-login", "olga")
+        page.fill("#l-pass", "parol-logista")
+        page.click("#l-enter")
+        page.click("nav [data-tab=gascar]")
+        page.fill("#gc-from", f"{day:%Y-%m-%d}")
+        expect(page.locator("#gc-table tbody tr")).to_have_count(6)
+        expect(page.locator("#gc-through")).to_contain_text("26 000 л")
+        page.reload()                                    # раздел остаётся открытым после обновления
+        expect(page.locator("main h1")).to_have_text("Газ по машинам")
+        page.screenshot(path=SHOTS / "gas-by-vehicle.png", full_page=True)
+        browser.close()
+    assert errors == []

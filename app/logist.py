@@ -1763,6 +1763,80 @@ def build_routes(ctx, public: bool) -> list[Route]:
                              "unloaded": round(sum(e.get("liters", 0) for e in ev if e["kind"] == "unload"), 2),
                              "refueled": round(sum(e.get("liters", 0) for e in ev if e["kind"] == "refuel"), 2)})
 
+    # ---- газ по машине: все операции с газом за период и остаток в цистерне после каждой
+    @handler
+    async def vehicle_gas_api(request: Request):
+        logist_of(request)
+        start, end = period(request)
+        cars = [v["plate"] for v in db.vehicles() if v.get("kind") != "trailer"]
+        plate = norm_plate(request.query_params.get("plate") or "")[0] or (cars[0] if cars else "")
+        if not plate:
+            return JSONResponse({"vehicles": cars, "plate": "", "rows": [], "totals": None})
+        dens = density()
+        # остаток на начало периода считаем от последних взвешиваний до него (до 3 суток назад)
+        look = (datetime.fromisoformat(start) - timedelta(days=3)).strftime("%Y-%m-%d")
+        b = end + "T23:59:59"
+        ev = []
+        for w in db.q("SELECT w.id, w.ts, w.kind, w.weight, w.trailer, w.trip_id, d.name AS driver, t.w1_id, t.w2_id, "
+                      "t.gas_in, t.gas_out FROM weighings w LEFT JOIN trips t ON t.id=w.trip_id "
+                      "LEFT JOIN drivers d ON d.id=w.driver_id WHERE w.plate=? AND w.ts>=? AND w.ts<=?", (plate, look, b)):
+            if w["kind"] == "tare":
+                continue
+            kg = w["gas_in"] if w["w1_id"] == w["id"] else w["gas_out"] if w["w2_id"] == w["id"] else None
+            ev.append({"ts": w["ts"], "type": w["kind"] or "weigh", "trailer": w.get("trailer") or "", "driver": w.get("driver") or "",
+                       "title": {"arrival": "Приехал на базу", "departure": "Уехал с базы"}.get(w["kind"], "Взвешивание"),
+                       "text": f"{w['weight']:g} кг на весах", "scale_l": round(kg / dens) if kg is not None else None,
+                       "scale_kg": kg})
+        lpg = {}
+        if db.q("SELECT 1 FROM sqlite_master WHERE name='unload_lpg'"):
+            lpg = {r["unload_id"]: r["pct"] for r in db.q("SELECT unload_id, pct FROM unload_lpg WHERE pct IS NOT NULL")}
+        for u in db.q("SELECT u.id, u.ts, u.liters, u.trailer, u.driver, c.name AS client FROM unloads u "
+                      "JOIN clients c ON c.id=u.client_id WHERE u.plate=? AND u.deleted IS NULL AND u.ts>=? AND u.ts<=?",
+                      (plate, look, b)):
+            ev.append({"ts": u["ts"], "type": "unload", "title": "Слил клиенту", "text": u["client"], "delta_l": -u["liters"],
+                       "trailer": u["trailer"], "driver": u["driver"], "lpg_pct": lpg.get(u["id"])})
+        for r in db.q("SELECT ts, liters, station, driver FROM refuels WHERE plate=? AND deleted IS NULL AND ts>=? AND ts<=?",
+                      (plate, look, b)):
+            ev.append({"ts": r["ts"], "type": "refuel", "title": "Долил газ", "text": r["station"], "delta_l": r["liters"],
+                       "driver": r["driver"], "trailer": ""})
+        for m in db.q("SELECT m.ts, m.liters, b.name AS base FROM base_moves m JOIN bases b ON b.id=m.base_id "
+                      "WHERE m.plate=? AND m.kind='loading' AND m.deleted IS NULL AND m.ts>=? AND m.ts<=?", (plate, look, b)):
+            ev.append({"ts": m["ts"], "type": "loading", "title": "Залили на базе", "text": m["base"] + " (записано вручную)",
+                       "delta_l": m["liters"], "driver": "", "trailer": ""})
+        ev.sort(key=lambda e: e["ts"])
+        bal, rows, opening, last_scale, started = None, [], None, None, False
+        tot = {"loaded": 0.0, "refueled": 0.0, "unloaded": 0.0, "diff": 0.0}
+        for e in ev:
+            shown = e["ts"] >= start
+            if shown and not started:
+                opening, started = bal, True
+            if e.get("scale_l") is not None:
+                if e["type"] == "departure" and last_scale is not None and shown:
+                    e["delta_l"] = e["scale_l"] - last_scale           # залили на базе = по весам при выезде − при въезде
+                    tot["loaded"] += max(0, e["delta_l"])
+                if bal is not None and e["type"] != "departure":
+                    e["diff_l"] = round(e["scale_l"] - bal)            # весы против расчёта по отметкам водителя
+                    if shown:
+                        tot["diff"] += e["diff_l"]
+                bal = last_scale = e["scale_l"]
+            elif e.get("delta_l") is not None:
+                if bal is not None:
+                    bal += e["delta_l"]
+                if shown:
+                    key = {"unload": "unloaded", "refuel": "refueled", "loading": "loaded"}[e["type"]]
+                    tot[key] += abs(e["delta_l"])
+            e["balance_l"] = round(bal) if bal is not None else None
+            if shown:
+                rows.append(e)
+        if not started:
+            opening = bal
+        totals = {"opening_l": round(opening) if opening is not None else None,
+                  "closing_l": round(bal) if bal is not None else None,
+                  "loaded_l": round(tot["loaded"]), "refueled_l": round(tot["refueled"]),
+                  "unloaded_l": round(tot["unloaded"]), "through_l": round(tot["loaded"] + tot["refueled"]),
+                  "diff_l": round(tot["diff"])}
+        return JSONResponse({"vehicles": cars, "plate": plate, "from": start, "to": end, "rows": rows, "totals": totals})
+
     # ---- «Сегодня»: всё главное на одном экране
     @handler
     async def today_api(request: Request):
@@ -2517,6 +2591,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/amo/leads", amo_leads),
         Route("/api/logist/stations", stations_api, methods=["GET", "POST"]),
         Route("/api/logist/bases", bases_api, methods=["GET", "POST"]),
+        Route("/api/logist/vehicle-gas", vehicle_gas_api),
         Route("/api/logist/seal/{uid}", seal_photo),
         Route("/api/logist/live", live_api),
         Route("/api/logist/search", search_api),
