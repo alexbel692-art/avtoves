@@ -487,4 +487,10 @@ class Stavtrack:
                                                 json.dumps(lpg, ensure_ascii=False)))
             if trip_id and usable is not None:
                 self.db.recalc_gas(trip_id)          # газ по весам — за вычетом топлива в баках
+            if usable is not None and self.db.q("SELECT 1 FROM vehicles WHERE plate=? AND tare_wid=?", (plate, weighing_id)):
+                # пришёл ДУТ «пустого веса»: рейсы с этой тарой пересчитываем с учётом топлива в таре
+                for t in self.db.q("SELECT id, trailer, gas_tare FROM trips WHERE plate=? AND gas_tare IS NOT NULL "
+                                   "AND tare_fuel_l IS NULL", (plate,)):
+                    if t["gas_tare"] == self.db.combo_tare(plate, t["trailer"] or ""):     # только рейсы с этой тарой
+                        self.db.recalc_gas(t["id"], force=True)
         threading.Thread(target=work, name="stavtrack", daemon=True).start()

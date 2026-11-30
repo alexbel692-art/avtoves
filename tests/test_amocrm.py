@@ -2,6 +2,7 @@
 
 amoCRM заменён имитацией API v4 со сделками как в таблице логиста; база, сервер и интерфейсы — настоящие.
 """
+import re
 import io
 import json
 import time
@@ -742,18 +743,18 @@ def test_new_driver_app_and_dispatcher(env, tmp_path):
         desk.fill("#search", "9001112233")
         desk.press("#search", "Enter")
         expect(desk.locator("#search-results")).to_contain_text("Мария")
-        expect(desk.locator("html")).to_have_class("dark")                 # тёмная тема — по умолчанию
+        expect(desk.locator("html")).to_have_class(re.compile(r"\bdark\b"))                 # тёмная тема — по умолчанию
         expect(desk.locator("#theme-dark")).to_have_attribute("aria-pressed", "true")
         desk.click("nav [data-tab=dispatch]")
         desk.screenshot(path=SHOTS / "cab-dispatch-dark.png")
         desk.click("#theme-light")
-        expect(desk.locator("html")).not_to_have_class("dark")
+        expect(desk.locator("html")).not_to_have_class(re.compile(r"\bdark\b"))
         expect(desk.locator("#theme-light")).to_have_attribute("aria-pressed", "true")
         desk.screenshot(path=SHOTS / "cab-dispatch-light.png")
         desk.reload()                                                       # выбор запоминается
-        expect(desk.locator("html")).not_to_have_class("dark")
+        expect(desk.locator("html")).not_to_have_class(re.compile(r"\bdark\b"))
         desk.click("#theme-dark")
-        expect(desk.locator("html")).to_have_class("dark")
+        expect(desk.locator("html")).to_have_class(re.compile(r"\bdark\b"))
         mobile = browser.new_page(viewport={"width": 390, "height": 844})
         mobile.goto(public + "/logist")
         mobile.fill("#l-login", "olga")

@@ -438,7 +438,6 @@ ol.timeline time { display:inline-block; min-width:52px; font-weight:700; font-v
 .scroll { max-height:calc(100vh - 160px); }
 .scroll thead th { position:sticky; top:0; z-index:1; }
 html.compact th, html.compact td { padding:5px 8px; font-size:13.5px; }
-html.compact main.page { padding:14px 16px 40px; }
 html.compact .tile { padding:9px 12px; } html.compact .tile .v { font-size:20px; }
 /* ---- ночная тема (по умолчанию): тёмно-синяя, как картинка в шапке */
 html.dark { --bg:#081325; --paper:#0d1d35; --ink:#e7eef8; --muted:#8da3c0; --line:#1b3253; --accent:#2f80ed; --accent-d:#1f6fdc; --bad:#ff5d5d; --ok:#2fd27a; --grid:#1b3253; --series:#3b8cff; --side:#061022; --side-ink:#b8c7dc; }
@@ -777,8 +776,6 @@ async function render() {
         el('div', { class: 'theme-pick', role: 'group', 'aria-label': 'Тема оформления' },
           el('button', { id: 'theme-dark', 'aria-pressed': uiOpt('dark') ? 'true' : 'false', onclick: () => setTheme(true), title: 'Тёмная тема' }, navIcon('moon', 'bi'), 'Тёмная'),
           el('button', { id: 'theme-light', 'aria-pressed': uiOpt('dark') ? 'false' : 'true', onclick: () => setTheme(false), title: 'Светлая тема' }, navIcon('sun', 'bi'), 'Светлая')),
-        el('div', { class: 'view-opts' },
-          el('button', { id: 'opt-compact', 'aria-pressed': uiOpt('compact') ? 'true' : 'false', onclick: () => toggleOpt('compact') }, 'Компактные таблицы')),
         el('div', { class: 'user' }, el('span', { class: 'av', 'aria-hidden': 'true' }, initials(me.name || me.login)),
           el('span', { class: 'nm' }, el('b', null, me.name || me.login),
             el('button', { id: 'logout', onclick: logout }, 'Выйти (' + me.login + ')')),
@@ -1449,7 +1446,7 @@ function setTheme(dark) {
 }
 
 // ----- оформление кабинета: тёмная тема и компактные таблицы (хранится в браузере)
-const UI_DEFAULT = { dark: true, compact: false };     // ночная тема — по умолчанию
+const UI_DEFAULT = { dark: true };     // ночная тема — по умолчанию
 function uiOpt(name) {
   try { const v = localStorage.getItem('av.ui.' + name); return v === null ? UI_DEFAULT[name] : v === '1'; } catch (e) { return UI_DEFAULT[name]; }
 }
@@ -1459,7 +1456,7 @@ function toggleOpt(name) {
 }
 function applyUi() {
   document.documentElement.classList.toggle('dark', uiOpt('dark'));
-  document.documentElement.classList.toggle('compact', uiOpt('compact'));
+  document.documentElement.classList.add('compact');      // таблицы всегда компактные
 }
 applyUi();
 let searchQ = '';

@@ -58,6 +58,8 @@ class FakeCtrl:
             raise DriverError("на весах нет машины")
         res = self.db.add_weighing(plate, None, self.scale.weight, None, False, "", 24, kind=direction,
                                    source="driver", driver=driver, trailer=trailer)
+        if direction == "tare":                  # как настоящий контроллер: «пустой вес» становится тарой
+            res["tare"] = self.db.set_tare_from_weighing(res["weighing_id"])
         return {**res, "plate": plate, "trailer": trailer, "weight": self.scale.weight, "snapshots": [],
                 "ts": datetime.now().isoformat(timespec="seconds")}
 
@@ -862,10 +864,35 @@ def test_fuel_sensor_from_stavtrack_corrects_reconciliation(env):
     ctx.db.x("DELETE FROM st_links")
     ctx.db.x("DELETE FROM vehicles WHERE plate='В222ВВ26'")
 
+    # «Пустой вес» с 200 л в баке: тара 14 000 кг уже с этим топливом. В рейсе в баке 250 л —
+    # из газа вычитается только лишнее топливо: (250 − 200) × 0,84 = 42 кг, а не все 250 л.
+    n = len(ctx.db.q("SELECT 1 FROM weigh_fuel"))
+    fake.fuel = 200.0
+    res = weigh(ctx, public, token, "tare", 14000, datetime.now(), trailer="")
+    assert res["direction"] == "tare"
+    wait_fuel(ctx, n + 1)
+    tare_w = ctx.db.q("SELECT id FROM weighings WHERE kind='tare' ORDER BY id DESC LIMIT 1")[0]["id"]
+    veh = ctx.db.vehicle("Т100АА26")
+    assert (veh["tare"], veh["tare_wid"]) == (14000, tare_w)
+    fake.fuel = 250.0
+    weigh(ctx, public, token, "arrival", 16000, datetime.now(), trailer="")
+    wait_fuel(ctx, n + 2)
+    trip = ctx.db.q("SELECT * FROM trips WHERE plate='Т100АА26' ORDER BY id DESC LIMIT 1")[0]
+    for _ in range(100):                     # газ досчитывается, когда придёт ДУТ
+        trip = ctx.db.trip(trip["id"])
+        if trip["fuel1_l"] is not None:
+            break
+        time.sleep(0.02)
+    assert (trip["tare_fuel_l"], trip["fuel1_l"], trip["gas_in"]) == (200.0, 250.0, 1958.0)
+    # тару вписали руками — топливо в ней снова по настройке (0 л), взвешивание тары забыто
+    ctx.db.save_vehicle({**ctx.db.vehicle("Т100АА26"), "tare": 13900})
+    assert ctx.db.vehicle("Т100АА26")["tare_wid"] is None
+    fake.fuel = 300.0
+
     # Устаревшие данные трекера в расчёт не идут, но видны с пометкой
     fake.age_min = 60
     weigh(ctx, public, token, "departure", 28500, t0 + timedelta(hours=5))
-    last = wait_fuel(ctx, 4)[-1]
+    last = wait_fuel(ctx, 6)[-1]
     assert last["liters"] is None and "устарели" in last["note"] and "300" in last["note"]
     # Ручная привязка к другому устройству: у него нет ДУТ
     call(public, "/api/logist/stavtrack/link", "POST", {"plate": "Т100АА26", "device_id": 12}, ctx.admin)
@@ -876,7 +903,7 @@ def test_fuel_sensor_from_stavtrack_corrects_reconciliation(env):
     time.sleep(0.3)
     ctx.stavtrack.save({})
     weigh(ctx, public, token, "arrival", 15500, t0 + timedelta(hours=5, minutes=30))
-    assert "Ставтрэк" in wait_fuel(ctx, 5)[-1]["note"]
+    assert "Ставтрэк" in wait_fuel(ctx, 7)[-1]["note"]
 
     # Кабинет: взвешивания с топливом по ДУТ, газом без топлива и СУГ в % (снимок для презентации)
     from playwright.sync_api import expect, sync_playwright

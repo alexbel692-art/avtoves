@@ -69,13 +69,17 @@ MIGRATIONS = {
     "trips": {"gas_tare": "REAL", "gas_in": "REAL", "gas_out": "REAL", "driver_id": "INTEGER",
               "trailer": "TEXT NOT NULL DEFAULT ''",
               # топливо в баках по ДУТ, вычтенное из газа при въезде/выезде (л); NULL — не учтено
-              "fuel1_l": "REAL", "fuel2_l": "REAL"},
+              "fuel1_l": "REAL", "fuel2_l": "REAL",
+              # топливо в баках при взвешивании тары (л): из газа вычитается только разница с ним; NULL — по настройке
+              "tare_fuel_l": "REAL"},
     # source: auto / operator / driver;  kind: arrival (приехал) / departure (уехал) / ''
     "weighings": {"source": "TEXT NOT NULL DEFAULT ''", "kind": "TEXT NOT NULL DEFAULT ''",
                   "driver_id": "INTEGER", "plate_seen": "TEXT NOT NULL DEFAULT ''",
                   "trailer": "TEXT NOT NULL DEFAULT ''"},
     # kind: '' — одиночка (в т.ч. с бочками на борту), tractor — тягач (ездит с прицепом), trailer — прицеп/полуприцеп
-    "vehicles": {"tank_l": "REAL", "kind": "TEXT NOT NULL DEFAULT ''"},
+    "vehicles": {"tank_l": "REAL", "kind": "TEXT NOT NULL DEFAULT ''",
+                 # взвешивание, по которому записана тара («Пустой вес»): по нему известно топливо в баках в таре
+                 "tare_wid": "INTEGER"},
 }
 
 
@@ -122,6 +126,7 @@ class DB:
             (ts, plate, conf, weight, side_in, int(auto), snapshots, source, kind,
              (driver or {}).get("id"), plate_seen, (driver or {}).get("name", ""), trailer))
         if kind == "tare":                    # «пустой вес»: только тара машины, рейс не открывается
+            self._weighing_hooks(wid, plate)  # ДУТ в момент взвешивания тары тоже нужен
             return {"weighing_id": wid, "trip": None}
         trip = None
         if plate and kind != "arrival":
@@ -147,13 +152,16 @@ class DB:
                           drv_name, (driver or {}).get("id"), comment, now_iso()))
         self.x("UPDATE weighings SET trip_id=? WHERE id=?", (tid, wid))
         self.recalc_gas(tid)
+        self._weighing_hooks(wid, plate)
+        return {"weighing_id": wid, "trip": self.trip(tid)}
+
+    def _weighing_hooks(self, wid: int, plate: str):
         # Подписчики на взвешивание (например, запрос уровня топлива): их сбой не должен мешать весовой
         for hook in getattr(self, "on_weighing", []):
             try:
                 hook(wid, plate)
             except Exception:  # noqa: BLE001
                 pass
-        return {"weighing_id": wid, "trip": self.trip(tid)}
 
     # ---------------------------------------------------------- газ (газовозы)
     def recalc_gas(self, tid: int, force: bool = False):
@@ -163,9 +171,10 @@ class DB:
         t = self.trip(tid)
         if not t:
             return
-        tare = t.get("gas_tare")
+        tare, tare_fuel = t.get("gas_tare"), t.get("tare_fuel_l")
         if tare is None or force:
             tare = self.combo_tare(t["plate"], t.get("trailer") or "")
+            tare_fuel = self.tare_fuel(t["plate"])
         if not tare:
             self.x("UPDATE trips SET gas_tare=NULL,gas_in=NULL,gas_out=NULL WHERE id=?", (tid,))
             return
@@ -173,11 +182,19 @@ class DB:
         # В таре считается fuel_in_tare_l литров топлива (настройка Ставтрэка, по умолчанию 0).
         f1, f2 = self.fuel_at(t.get("w1_id")), self.fuel_at(t.get("w2_id"))
         dens, in_tare = self.fuel_settings()
+        # тара взвешена «Пустым весом» и тогда же записан ДУТ — вычитаем только топливо сверх того, что было в таре
+        if tare_fuel is not None:
+            in_tare = tare_fuel
         fix = lambda f: (f - in_tare) * dens if f is not None else 0.0  # noqa: E731
         g_in = round(t["w1"] - tare - fix(f1), 1) if t["w1"] is not None else None
         g_out = round(t["w2"] - tare - fix(f2), 1) if t["w2"] is not None else None
-        self.x("UPDATE trips SET gas_tare=?,gas_in=?,gas_out=?,fuel1_l=?,fuel2_l=? WHERE id=?",
-               (tare, g_in, g_out, f1, f2, tid))
+        self.x("UPDATE trips SET gas_tare=?,gas_in=?,gas_out=?,fuel1_l=?,fuel2_l=?,tare_fuel_l=? WHERE id=?",
+               (tare, g_in, g_out, f1, f2, tare_fuel, tid))
+
+    def tare_fuel(self, plate: str) -> float | None:
+        """Топливо в баках машины (л) в момент взвешивания её тары, если тара записана по взвешиванию с ДУТ."""
+        v = self.vehicle(plate) if plate else None
+        return self.fuel_at(v.get("tare_wid")) if v and v.get("tare_wid") else None
 
     def fuel_at(self, weighing_id) -> float | None:
         """Литры топлива в баках по ДУТ в момент взвешивания (если Ставтрэк подключён и показание свежее)."""
@@ -257,6 +274,7 @@ class DB:
             target = w["plate"]
             veh = self.vehicle(target) or {"plate": target}
             veh["tare"] = w["weight"]
+            veh["_tare_wid"] = wid            # по этому взвешиванию известен ДУТ в таре
         self.save_vehicle(veh)
         # рейсы без расчёта газа — досчитываем (и тот, по которому нажали)
         for t in self.q("SELECT id FROM trips WHERE (plate=? OR trailer=?) AND (gas_tare IS NULL OR id=?)",
@@ -352,6 +370,11 @@ class DB:
                "comment=excluded.comment,kind=excluded.kind",
                {k: v[k] for k in ("plate", "model", "counterparty", "driver", "tare", "tank_l", "blocked", "comment",
                                   "kind")})
+        # тара по взвешиванию — запоминаем его (ДУТ в таре); тару вписали руками — топливо в ней по настройке
+        if v.get("_tare_wid"):
+            self.x("UPDATE vehicles SET tare_wid=? WHERE plate=?", (v["_tare_wid"], v["plate"]))
+        elif old and old.get("tare") != v["tare"]:
+            self.x("UPDATE vehicles SET tare_wid=NULL WHERE plate=?", (v["plate"],))
         # тару указали впервые — досчитываем газ по рейсам с этой машиной или прицепом, где его ещё нет
         if v["tare"] and (not old or not old.get("tare")):
             for t in self.q("SELECT id FROM trips WHERE (plate=? OR trailer=?) AND gas_tare IS NULL",
