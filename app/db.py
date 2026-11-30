@@ -180,7 +180,7 @@ class DB:
             return
         # Топливо в баках по ДУТ (Ставтрэк) тоже весит: убираем его из газа.
         # В таре считается fuel_in_tare_l литров топлива (настройка Ставтрэка, по умолчанию 0).
-        f1, f2 = self.fuel_at(t.get("w1_id")), self.fuel_at(t.get("w2_id"))
+        f1, f2 = self.fuel_near(t.get("w1_id")), self.fuel_near(t.get("w2_id"))
         dens, in_tare = self.fuel_settings()
         # тара взвешена «Пустым весом» и тогда же записан ДУТ — вычитаем только топливо сверх того, что было в таре
         if tare_fuel is not None:
@@ -190,6 +190,35 @@ class DB:
         g_out = round(t["w2"] - tare - fix(f2), 1) if t["w2"] is not None else None
         self.x("UPDATE trips SET gas_tare=?,gas_in=?,gas_out=?,fuel1_l=?,fuel2_l=?,tare_fuel_l=? WHERE id=?",
                (tare, g_in, g_out, f1, f2, tare_fuel, tid))
+
+    def fuel_near(self, weighing_id, hours: float = 3) -> float | None:
+        """ДУТ при взвешивании; если его нет (не было связи со Ставтрэком) — ДУТ ближайшего по времени
+        взвешивания этой же машины в пределах нескольких часов: топливо за это время меняется на литры."""
+        got = self.fuel_at(weighing_id)
+        if got is not None or weighing_id is None or not self.q("SELECT 1 FROM sqlite_master WHERE name='weigh_fuel'"):
+            return got
+        w = self.q("SELECT plate, ts FROM weighings WHERE id=?", (weighing_id,))
+        if not w or not w[0]["plate"]:
+            return None
+        row = self.q("SELECT f.liters FROM weigh_fuel f JOIN weighings w ON w.id=f.weighing_id "
+                     "WHERE w.plate=? AND f.liters IS NOT NULL AND w.id<>? "
+                     "AND ABS(julianday(w.ts) - julianday(?)) * 24 <= ? "
+                     "ORDER BY ABS(julianday(w.ts) - julianday(?)) LIMIT 1",
+                     (w[0]["plate"], weighing_id, w[0]["ts"], hours, w[0]["ts"]))
+        return row[0]["liters"] if row else None
+
+    def fill_missing_fuel(self, days: float | None = None) -> int:
+        """Рейсы, где при взвешивании не было ДУТ, а рядом по времени он есть: досчитать газ с топливом.
+        days — только рейсы за последние N дней (после каждого взвешивания), None — все (при запуске)."""
+        n = 0
+        since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds") if days else ""
+        for t in self.q("SELECT id FROM trips WHERE gas_tare IS NOT NULL AND w1_ts>=? AND "
+                        "((w1_id IS NOT NULL AND fuel1_l IS NULL) OR (w2_id IS NOT NULL AND fuel2_l IS NULL))", (since,)):
+            before = self.trip(t["id"])
+            self.recalc_gas(t["id"])
+            after = self.trip(t["id"])
+            n += (before["fuel1_l"], before["fuel2_l"]) != (after["fuel1_l"], after["fuel2_l"])
+        return n
 
     def tare_fuel(self, plate: str) -> float | None:
         """Топливо в баках машины (л) в момент взвешивания её тары, если тара записана по взвешиванию с ДУТ."""

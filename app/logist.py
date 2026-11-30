@@ -2391,6 +2391,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
             "id": w["id"], "ts": w["ts"], "plate": w["plate"], "trailer": w.get("trailer") or "", "weight": w["weight"],
             "kind": w.get("kind") or "", "source": w.get("source") or "", "driver": w.get("driver") or "",
             "fuel": w.get("fuel"), "fuel_note": w.get("fuel_note") or "",
+            # топливо, вычтенное из газа: при взвешивании или (нет связи со Ставтрэком) с соседнего взвешивания
+            "fuel_used": w.get("fuel1_l") if w.get("w1_id") == w["id"] else w.get("fuel2_l") if w.get("w2_id") == w["id"] else None,
             "gas": gas_of(w), "lpg": json.loads(w["lpg"]) if w.get("lpg") else [],
             "lpg_pct": lpg_pct(json.loads(w["lpg"]), stv.tanks(w["plate"], w.get("trailer") or "")) if w.get("lpg") else None,
             "photos": [f"/api/logist/photo/{x}?t={tok}" for x in (w["snapshots"] or "").split(";") if x],

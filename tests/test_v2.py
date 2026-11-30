@@ -1680,3 +1680,22 @@ def test_lpg_percent_comes_from_percent_sensor():
     assert lpg_pct([vol, pct], {"машина": 20000}) == 8.2            # объём стоит первым — всё равно берётся процент
     assert lpg_pct([vol], {"машина": 20000}) == 9.4                 # процента нет — из объёма и объёма цистерны
     assert lpg_pct([vol, {**pct, "value": None}], {"машина": 20000}) == 9.4
+
+
+def test_weighing_without_dut_takes_nearest_dut(tmp_path):
+    """Нет связи со Ставтрэком при взвешивании — топливо берётся с ближайшего взвешивания этой машины."""
+    from app.stavtrack import Stavtrack
+    db = DB(tmp_path / "f.db")
+    Stavtrack(db)                                   # таблица ДУТ взвешиваний
+    db.save_vehicle({"plate": "А111АА77", "tare": 13000})
+    a = db.add_weighing("А111АА77", None, 14000, None, False, "", 24, kind="arrival")
+    db.x("INSERT INTO weigh_fuel(weighing_id, plate, liters, note) VALUES(?,?,?,?)", (a["weighing_id"], "А111АА77", 200.0, ""))
+    b = db.add_weighing("А111АА77", None, 30000, None, False, "", 24, kind="departure")
+    db.x("INSERT INTO weigh_fuel(weighing_id, plate, liters, note) VALUES(?,?,?,?)",
+         (b["weighing_id"], "А111АА77", None, "Нет связи со Ставтрэком"))
+    assert db.fuel_at(b["weighing_id"]) is None and db.fuel_near(b["weighing_id"]) == 200.0
+    db.x("UPDATE trips SET fuel2_l=NULL")            # как в старых рейсах до этой версии
+    assert db.fill_missing_fuel() == 1
+    t = db.trip(a["trip"]["id"])
+    assert (t["fuel1_l"], t["fuel2_l"], t["gas_in"], t["gas_out"]) == (200.0, 200.0, 832.0, 16832.0)
+    assert db.fill_missing_fuel() == 0

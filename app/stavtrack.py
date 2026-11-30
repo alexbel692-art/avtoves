@@ -356,6 +356,10 @@ class Stavtrack:
     def repair_old_fuel_quietly(self):
         """Для фонового запуска: Ставтрэк недоступен или неверный пароль — просто попробуем в следующий раз."""
         try:
+            self.db.fill_missing_fuel()          # взвешивания без связи со Ставтрэком — ДУТ соседнего взвешивания
+        except Exception:  # noqa: BLE001
+            log.exception("Не удалось досчитать топливо по соседним взвешиваниям")
+        try:
             self.repair_old_fuel()
         except StError as ex:
             log.warning("ДУТ старых взвешиваний не пересчитан: %s", ex)
@@ -487,6 +491,8 @@ class Stavtrack:
                                                 json.dumps(lpg, ensure_ascii=False)))
             if trip_id and usable is not None:
                 self.db.recalc_gas(trip_id)          # газ по весам — за вычетом топлива в баках
+            if usable is not None:
+                self.db.fill_missing_fuel(days=2)    # соседние взвешивания без ДУТ возьмут это показание
             if usable is not None and self.db.q("SELECT 1 FROM vehicles WHERE plate=? AND tare_wid=?", (plate, weighing_id)):
                 # пришёл ДУТ «пустого веса»: рейсы с этой тарой пересчитываем с учётом топлива в таре
                 for t in self.db.q("SELECT id, trailer, gas_tare FROM trips WHERE plate=? AND gas_tare IS NOT NULL "

@@ -372,6 +372,11 @@ aside .view-opts button[aria-pressed="true"] { background:#2b3a4a; color:#fff; }
 /* ---- уведомления в углу */
 #toasts { position:fixed; right:16px; bottom:16px; z-index:60; display:flex; flex-direction:column; gap:8px; max-width:380px; }
 .toast-ev { background:#15202b; color:#fff; border-radius:10px; padding:10px 14px; font-size:14px; box-shadow:0 8px 24px rgba(21,32,43,.3); border-left:5px solid #2a78d6; animation:toastIn .25s ease-out; }
+.toast-ev { display:flex; align-items:flex-start; gap:10px; }
+.toast-ev > span { flex:1; }
+.toast-x { background:none; border:0; color:inherit; opacity:.6; font-size:20px; line-height:1; padding:0 2px; min-height:0; cursor:pointer; }
+.toast-x:hover { opacity:1; }
+.toast-all { align-self:flex-end; font-size:12.5px; min-height:28px; padding:3px 10px; border-radius:14px; }
 .toast-ev.unload { border-left-color:#1baf7a; } .toast-ev.failed { border-left-color:#e5484d; } .toast-ev.lead { border-left-color:#f0a000; } .toast-ev.here { border-left-color:#1baf7a; }
 @keyframes toastIn { from { opacity:0; transform:translateY(8px); } }
 .stage { font-weight:700; } .stage.go { color:var(--accent); } .stage.here { color:var(--ok); }
@@ -640,7 +645,13 @@ const view = document.getElementById('view');
 const dlg = document.getElementById('dlg');
 let token = null;
 try { token = localStorage.getItem('av.logist'); } catch (e) {}
-let tab = 'today';
+// открытый раздел живёт в адресе (#bases и т. п.): обновление страницы и «Назад» возвращают туда же
+let tab = (location.hash || '').slice(1).replace(/[^a-z]/g, '') || 'today';
+if (tab === 'search') tab = 'today';
+window.addEventListener('hashchange', () => {
+  const h = (location.hash || '').slice(1).replace(/[^a-z]/g, '');
+  if (h && h !== tab && h !== 'search') { tab = h; render(); }
+});
 let me = null;
 let refs = null;
 let invoiceView = 'pending';
@@ -751,6 +762,7 @@ async function render() {
     if (tab === 'search' && me.role === 'logist') tabs.push(['search', 'Поиск: ' + searchQ]);
     if (!tabs.some(([id]) => id === tab)) tab = tabs[0][0];
     const title = tabs.find(([id]) => id === tab)[1].replace(/ \(\d+\)$/, '');
+    if (tab !== 'search' && location.hash !== '#' + tab) { try { history.pushState(null, '', '#' + tab); } catch (e) { /* адрес не меняется */ } }
     startLive();
     const head = el('aside', null,
       el('div', { class: 'brand' }, el('img', { src: '/static/brand/logo-mark.png', alt: '' }),
@@ -1488,9 +1500,14 @@ async function pollLive() {
 }
 function notify(ev) {
   const box = document.getElementById('toasts') || document.body.appendChild(el('div', { id: 'toasts', 'aria-live': 'polite' }));
-  const t = el('div', { class: 'toast-ev ' + ev.kind }, ev.text);
+  const t = el('div', { class: 'toast-ev ' + ev.kind }, el('span', null, ev.text),
+    el('button', { class: 'toast-x', 'aria-label': 'Закрыть', title: 'Закрыть', onclick: () => t.remove() }, '×'));
   box.append(t);
-  setTimeout(() => t.remove(), 9000);
+  // заявка из amoCRM висит, пока её не закроют; остальные сообщения уходят сами
+  if (ev.kind !== 'lead') setTimeout(() => t.remove(), 9000);
+  if (box.children.length > 1 && !box.querySelector('.toast-all')) {
+    box.prepend(el('button', { class: 'toast-all', onclick: () => box.replaceChildren() }, 'Закрыть все'));
+  }
 }
 
 // ----- «Сегодня»: всё главное на одном экране
@@ -1808,7 +1825,9 @@ async function renderWeighings() {
         el('td', null, el('span', { class: 'badge ' + ({ arrival: 'b-here', departure: 'b-go', tare: 'b-off' }[w.kind] || 'b-app') }, { arrival: 'Приехал на базу', departure: 'Уехал с базы', tare: 'Пустой вес (тара)' }[w.kind] || 'Взвешивание')),
         el('td', null, w.driver || (w.source === 'driver' ? '' : 'оператор')),
         el('td', { class: 'num w-kg' }, fmt(w.weight)),
-        el('td', { class: 'num' }, w.fuel !== null && w.fuel !== undefined ? fmt(w.fuel) : el('small', { title: w.fuel_note || null }, w.fuel_note || '—')),
+        el('td', { class: 'num' }, w.fuel !== null && w.fuel !== undefined ? fmt(w.fuel)
+          : w.fuel_used !== null && w.fuel_used !== undefined ? [el('span', { title: 'ДУТ ближайшего взвешивания этой машины' }, '≈ ' + fmt(w.fuel_used)), el('br'), el('small', null, (w.fuel_note || 'нет ДУТ') + ' — взят ДУТ соседнего взвешивания')]
+          : el('small', { title: w.fuel_note || null }, w.fuel_note || '—')),
         el('td', { class: 'num gas-cell' }, w.gas ? [fmt(w.gas.l) + ' л', el('br'), el('small', null, fmt(w.gas.kg) + ' кг' + (w.gas.fuel_counted ? ', без топлива' : ', топливо не учтено'))] : el('small', null, 'нет тары')),
         el('td', { class: 'lpg-cell' }, w.lpg_pct !== null && w.lpg_pct !== undefined ? [el('b', { class: 'lpg-pct' }, fmt(w.lpg_pct) + ' %'), el('br')] : null, w.lpg.length ? w.lpg.map((x, i) => [i ? el('br') : null, (x.src === 'прицеп' ? 'Бочка: ' : '') + x.name + ': ', el('b', null, sensorValue(x))]) : el('small', null, '—')),
         el('td', null, w.photos.length ? el('button', { class: 'ph-btn', onclick: () => showPhotos(w) }, navIcon('image', 'bi'), 'Смотреть (' + w.photos.length + ')') : el('span', { class: 'bad' }, 'нет фото')))))))
