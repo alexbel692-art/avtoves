@@ -929,8 +929,11 @@ def test_map_in_browser(env):
         expect(page.locator(".car-mark")).to_have_count(1)
         expect(page.locator("img.leaflet-tile-loaded").first).to_be_visible()
         assert osm_direct == [] and len(seen) > 1          # браузер к OpenStreetMap не ходит
-        page.click("#fleet button:has-text('Т100АА26')")
-        popup = page.locator(".leaflet-popup-content")
+        page.click(".car-mark:has-text('Т100АА26')")             # нажатие на машину: без окна на карте, раскрывается её карточка справа
+        expect(page.locator(".leaflet-popup")).to_have_count(0)
+        expect(page.locator(".car-mark.sel")).to_have_count(1)
+        popup = page.locator(".vcard.sel .vdetail")
+        expect(popup).to_have_attribute("open", "")
         expect(popup).to_contain_text("Иванов Сергей")
         expect(popup).to_contain_text("АГЗС Север")
         expect(popup).to_contain_text("топливо: 400 л")
@@ -944,10 +947,11 @@ def test_map_in_browser(env):
         page.evaluate("updateMap()")                                  # обновление раз в 30 секунд
         page.wait_for_timeout(500)
         expect(page.locator(".car-mark")).to_have_count(1)
+        expect(page.locator(".car-mark.sel")).to_have_count(1)          # выбор машины сохраняется при обновлении
         expect(page.locator("#map-error")).to_have_text("")
         SHOTS.mkdir(exist_ok=True)
         page.screenshot(path=SHOTS / "map.png")
-        popup.screenshot(path=SHOTS / "map-car.png")
+        page.locator(".vcard.sel").screenshot(path=SHOTS / "map-car.png")
         page.click("nav [data-tab=report]")       # уход с карты не оставляет ошибок
         page.click("nav [data-tab=map]")
         expect(page.locator(".car-mark")).to_have_count(1)
@@ -988,7 +992,8 @@ def test_map_in_browser(env):
         expect(page.locator("#map .ym-mark")).to_have_count(2)       # две машины
         assert asked == ["https://api-maps.yandex.ru/2.1/?apikey=map-key&lang=ru_RU"]
         page.click("#fleet button:has-text('Т100АА26')")
-        expect(page.locator("#map .ym-open")).to_contain_text("Иванов Сергей")
+        expect(page.locator(".vcard.sel .vdetail")).to_contain_text("Иванов Сергей")
+        expect(page.locator("#map .ym-open")).to_have_count(0)
         page.click("nav [data-tab=report]")
         page.click("nav [data-tab=map]")
         expect(page.locator("#map .ym-mark")).to_have_count(2)

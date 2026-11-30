@@ -484,6 +484,14 @@ html.dark .vcard { background:linear-gradient(180deg,#0f2240,#0b1a31); }
 .vcard .chips span { display:flex; align-items:center; gap:8px; }
 .vcard .chips svg { width:16px; height:16px; fill:none; stroke:var(--accent); stroke-width:2; flex:none; }
 .vcard:not(.open) .chips { display:none; }
+.vcard.sel { border-color:#3bb2ff; box-shadow:0 0 0 2px rgba(59,178,255,.45), 0 8px 24px rgba(47,128,237,.2); }
+.vdetail { margin:0 14px 12px 64px; font-size:13.5px; }
+.vdetail summary { cursor:pointer; color:var(--accent); font-weight:600; margin-bottom:6px; }
+.vdetail .car p { margin:4px 0; }
+.vdetail .car > p:first-child { display:none; } .vdetail .car .sensors > b { font-size:13.5px; display:block; margin-top:8px; color:var(--muted); }
+.vdetail .car .sensors table { background:none; border:0; } .vdetail .car .sensors td { padding:3px 8px 3px 0; border-top:1px solid var(--line); }
+.car-mark.sel span.pill { border-color:#3bb2ff; background:#3b8cff; color:#fff; box-shadow:0 0 0 4px rgba(59,178,255,.35), 0 6px 18px rgba(0,0,0,.4); }
+.car-mark.sel span.pill i { background:#fff; } .car-mark.sel span.pill svg { stroke:#2f80ed; }
 /* ---- шапка с картинкой */
 .hero { position:relative; margin:-22px -26px 18px; padding:26px 26px 22px; min-height:150px; display:flex; flex-direction:column; justify-content:flex-end; gap:6px;
   background:linear-gradient(90deg, var(--bg) 0%, var(--bg) 30%, rgba(8,19,37,.55) 55%, rgba(8,19,37,0) 75%), url(/static/brand/header.jpg) right center / auto 100% no-repeat, #0b1a31; color:#fff; overflow:hidden; }
@@ -1741,7 +1749,24 @@ function stopMap() {
     map = null;
   }
 }
-const fleetView = { q: '', liveOnly: false, open: new Set(), data: null, first: true };
+const fleetView = { q: '', liveOnly: false, open: new Set(), data: null, first: true, sel: null, det: {} };
+// выбрать машину: подсветить на карте, раскрыть её карточку справа и прокрутить к ней
+function selectCar(plate, center) {
+  if (!map) return;
+  const kit = kits[map.kit];
+  fleetView.sel = plate;
+  fleetView.open.add(plate);
+  if (fleetView.q && !plate.toUpperCase().replace(/\s+/g, '').includes(fleetView.q.trim().toUpperCase().replace(/\s+/g, ''))) {
+    fleetView.q = ''; const q = document.getElementById('fleet-q'); if (q) q.value = '';
+  }
+  map.marks.forEach((x) => { if (x.plate) kit.mark(map, x.mark, x.plate === plate); });
+  const v = fleetView.data && fleetView.data.data.vehicles.find((x) => x.plate === plate);
+  const mk = map.marks.find((x) => x.plate === plate);
+  if (center && v && mk) kit.focus(map, mk.mark, [v.lat, v.lon]);
+  drawFleet();
+  const card = [...document.querySelectorAll('#fleet-list .vcard')].find((n) => n.dataset.plate === plate);
+  if (card) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
 function renderMap() {
   return el('div', null,
     el('p', { class: 'note live-state' }, el('i', { class: 'dot' }), el('span', { id: 'map-state' }, 'Загрузка…')),
@@ -1778,18 +1803,19 @@ function drawFleet() {
     const mk = map.marks.find((x) => x.plate === v.plate);
     const open = fleetView.open.has(v.plate);
     const sens = keySensors(v);
-    const card = el('div', { class: 'vcard' + (v.stale ? ' old' : '') + (open ? ' open' : '') },
+    const card = el('div', { class: 'vcard' + (v.stale ? ' old' : '') + (open ? ' open' : '') + (fleetView.sel === v.plate ? ' sel' : ''), 'data-plate': v.plate },
       el('button', { 'aria-expanded': String(open), onclick: () => {
-        if (fleetView.open.has(v.plate)) fleetView.open.delete(v.plate); else fleetView.open.add(v.plate);
-        if (mk) kit.focus(map, mk.mark, [v.lat, v.lon]);
-        drawFleet();
+        if (fleetView.open.has(v.plate) && fleetView.sel === v.plate) { fleetView.open.delete(v.plate); fleetView.sel = null; map.marks.forEach((x) => { if (x.plate) kit.mark(map, x.mark, false); }); drawFleet(); return; }
+        selectCar(v.plate, true);
       } },
         el('span', { class: 'vi' }, navIcon('truck')),
         el('b', null, v.plate + (v.trailer ? ' + ' + v.trailer : '')),
         el('span', { class: 'drv' }, navIcon('user'), v.driver || 'Водитель неизвестен'),
         el('span', { class: 'meta' }, (v.stale ? 'Давно нет данных' : v.speed + ' км/ч') + ` · заказов: ${v.orders.length} · слито ${fmt(v.today_l)} л`),
         navIcon('chevron', 'chev')),
-      sens.length ? el('div', { class: 'chips' }, sens.slice(0, 6).map((x) => el('span', null, navIcon(sensorIcon(x), 'si'), x.name + ': ' + sensorValue(x)))) : null);
+      sens.length ? el('div', { class: 'chips' }, sens.slice(0, 6).map((x) => el('span', null, navIcon(sensorIcon(x), 'si'), x.name + ': ' + sensorValue(x)))) : null,
+      open ? el('details', { class: 'vdetail', open: (fleetView.det[v.plate] ?? fleetView.sel === v.plate) ? '' : null, ontoggle: (e) => { fleetView.det[v.plate] = e.currentTarget.open; } },
+        el('summary', null, 'Все датчики и заказы'), carCard(v)) : null);
     cards.push(card);
   }
   if (!cards.length && data.vehicles.length) cards.push(el('p', { class: 'empty' }, 'Машин по этому условию нет.'));
@@ -1829,16 +1855,16 @@ const kits = {
     },
     clear(m) { m.marks.forEach((x) => x.mark.remove()); },
     car(m, v) {
-      return L.marker([v.lat, v.lon], { icon: L.divIcon({ className: 'car-mark' + (v.stale ? ' old' : ''), html: el('span', { class: 'pill' }, el('i', null, navIcon('truck')), v.plate), iconSize: null }), title: v.plate })
-        .addTo(m.obj).bindPopup(carCard(v), { autoPan: false });
+      // без всплывающего окна на карте: всё о машине — в её карточке справа (крупно и не масштабируется с картой)
+      return L.marker([v.lat, v.lon], { icon: L.divIcon({ className: 'car-mark' + (v.stale ? ' old' : '') + (fleetView.sel === v.plate ? ' sel' : ''), html: el('span', { class: 'pill' }, el('i', null, navIcon('truck')), v.plate), iconSize: null }), title: v.plate, riseOnHover: true })
+        .addTo(m.obj).on('click', () => selectCar(v.plate, false));
     },
     client(m, c, fuzzy) {
       return L.circleMarker([c.lat, c.lon], { radius: 6, color: fuzzy ? '#b3261e' : '#14663c', weight: 2, fillOpacity: 0.5 }).addTo(m.obj).bindPopup(clientCard(c, fuzzy), { autoPan: false });
     },
     base(m, b) { return L.circleMarker([b.lat, b.lon], { radius: 9, color: '#15202b', weight: 3, fillOpacity: 0.8 }).addTo(m.obj).bindPopup('База', { autoPan: false }); },
-    isOpen(mark) { return mark.isPopupOpen(); },
-    open(mark) { mark.openPopup(); },
-    focus(m, mark, point) { m.obj.setView(point, Math.max(m.obj.getZoom(), 11), { animate: false }); mark.openPopup(); },
+    focus(m, mark, point) { m.obj.setView(point, Math.max(m.obj.getZoom(), 11), { animate: false }); },
+    mark(m, mark, on) { const n = mark.getElement && mark.getElement(); if (n) n.classList.toggle('sel', on); if (on && mark.setZIndexOffset) mark.setZIndexOffset(1000); else if (mark.setZIndexOffset) mark.setZIndexOffset(0); },
     fit(m, points) { m.obj.fitBounds(points, { padding: [40, 40], maxZoom: 12, animate: false }); },
   },
   yandex: {
@@ -1847,12 +1873,15 @@ const kits = {
     },
     clear(m) { m.obj.geoObjects.removeAll(); },
     add(m, point, props, options) { const pm = new ymaps.Placemark(point, props, options); m.obj.geoObjects.add(pm); return pm; },
-    car(m, v) { return this.add(m, [v.lat, v.lon], { iconContent: v.plate, balloonContent: carCard(v).outerHTML, hintContent: v.plate }, { preset: v.stale ? 'islands#grayStretchyIcon' : 'islands#blueStretchyIcon' }); },
+    car(m, v) {
+      const pm = this.add(m, [v.lat, v.lon], { iconContent: v.plate, hintContent: v.plate }, { preset: v.stale ? 'islands#grayStretchyIcon' : 'islands#blueStretchyIcon' });
+      if (pm.events) pm.events.add('click', () => selectCar(v.plate, false));
+      return pm;
+    },
     client(m, c, fuzzy) { return this.add(m, [c.lat, c.lon], { balloonContent: clientCard(c, fuzzy).outerHTML, hintContent: c.name }, { preset: fuzzy ? 'islands#redCircleDotIcon' : 'islands#darkGreenCircleDotIcon' }); },
     base(m, b) { return this.add(m, [b.lat, b.lon], { balloonContent: 'База', hintContent: 'База' }, { preset: 'islands#blackHomeIcon' }); },
-    isOpen(mark) { return mark.balloon.isOpen(); },
-    open(mark) { mark.balloon.open(); },
-    focus(m, mark, point) { m.obj.setCenter(point, Math.max(m.obj.getZoom(), 11)); mark.balloon.open(); },
+    focus(m, mark, point) { m.obj.setCenter(point, Math.max(m.obj.getZoom(), 11)); },
+    mark() {},
     fit(m, points) {
       const lats = points.map((p) => p[0]), lons = points.map((p) => p[1]);
       m.obj.setBounds([[Math.min(...lats), Math.min(...lons)], [Math.max(...lats), Math.max(...lons)]], { checkZoomRange: true, zoomMargin: 40 });
@@ -1866,7 +1895,7 @@ kits.stavtrack = {
     return { destroy() {} };
   },
   clear() {}, car() { return {}; }, client() { return {}; }, base() { return {}; },
-  isOpen() { return false; }, open() {}, focus() {}, fit() {},
+  focus() {}, mark() {}, fit() {},
 };
 let yandexLoading = null;
 function loadYandex(key) {
@@ -1885,7 +1914,6 @@ async function updateMap() {
   const data = await api('/api/logist/map');
   if (tab !== 'map' || !map) return;
   const kit = kits[map.kit];
-  const opened = map.marks.find((x) => x.plate && kit.isOpen(x.mark));
   kit.clear(map, map.marks.map((x) => x.mark));
   map.marks = [];
   document.getElementById('map-error').textContent = [map.note, data.error].filter(Boolean).join(' ');
@@ -1902,7 +1930,6 @@ async function updateMap() {
     const mark = kit.car(map, v);
     map.marks.push({ mark, plate: v.plate });
     points.push([v.lat, v.lon]);
-    if (opened && opened.plate === v.plate) kit.open(mark);
   }
   if (data.unlinked.length) items.push(el('p', { class: 'note', id: 'unlinked' }, 'Нет на карте: ' + data.unlinked.join(', ') + '. Привяжите их к устройствам на вкладке «Ставтрэк».'));
   if (fleetView.first && data.vehicles.length) { fleetView.open.add(data.vehicles[0].plate); fleetView.first = false; }   // первая карточка раскрыта
