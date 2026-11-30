@@ -198,7 +198,16 @@ class Stavtrack:
         return got
 
     def fuel_sensors(self, device_id: int) -> list[dict]:
-        return [s for s in self.sensors(device_id) if s.get("type") == "fuel"]
+        """Датчики топлива машины (ДУТ). В Ставтрэке тип «топливо» бывает и у датчиков цистерны
+        («Объем жидкости, м3», уровень СУГ) — их в топливо не считаем, иначе ДУТ = бак + газ в цистерне."""
+        words = [w.strip().lower() for w in str(self.settings().get("lpg_words") or "").split(",") if w.strip()]
+
+        def is_lpg(sensor: dict) -> bool:
+            name = str(sensor.get("name") or "").lower()
+            if "топл" in name or "дут" in name:
+                return False
+            return any(w in name for w in words) or str(sensor.get("unit") or "").lower().replace("³", "3") in ("м3", "m3")
+        return [s for s in self.sensors(device_id) if s.get("type") == "fuel" and not is_lpg(s)]
 
     @staticmethod
     def _value(values: dict, sensor: dict):

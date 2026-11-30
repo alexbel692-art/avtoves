@@ -712,6 +712,8 @@ class FakeWiaFleet:
             if request.path_params["d"] != 11:
                 return JSONResponse([])
             return JSONResponse([{"id": 5, "deviceId": 11, "name": "ДУТ бак", "type": "fuel", "param": "fuel1", "unit": "л", "orderId": 1},
+                                 # в Ставтрэке объём газа в цистерне тоже заведён с типом «топливо» — в ДУТ он не входит
+                                 {"id": 8, "deviceId": 11, "name": "Объем жидкости, м3", "type": "fuel", "param": "vol", "visible": False},
                                  {"id": 6, "deviceId": 11, "name": "Зажигание", "type": "ignition", "param": "ign", "orderId": 2},
                                  {"id": 7, "deviceId": 11, "name": "Служебный", "type": "voltage", "param": "pwr", "visible": False}])
 
@@ -721,7 +723,7 @@ class FakeWiaFleet:
             when = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=self.age_min)
             mine = {"deviceId": 11, "deviceTime": when.isoformat(timespec="seconds") + "Z", "latitude": 45.04,
                     "longitude": 41.97, "speed": 62.4, "address": "Ставрополь, ул. Ленина",
-                    "sensorsAttributes": {"ДУТ бак": self.fuel, "Зажигание": True}}
+                    "sensorsAttributes": {"ДУТ бак": self.fuel, "Зажигание": True, "Объем жидкости, м3": 361.55}}
             other = {"deviceId": 12, "deviceTime": "2026-01-01T00:00:00Z", "latitude": 45.3, "longitude": 42.5,
                      "sensorsAttributes": {}}
             barrel = {"deviceId": 13, "deviceTime": mine["deviceTime"], "latitude": 45.04, "longitude": 41.97,
@@ -735,7 +737,7 @@ class FakeWiaFleet:
             when = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=self.age_min)
             return JSONResponse([{"deviceId": 11, "deviceTime": when.isoformat(timespec="seconds") + "Z",
                                   "latitude": 45.0, "longitude": 42.0,
-                                  "sensorsAttributes": {"ДУТ бак": self.fuel, "Зажигание": True}}])
+                                  "sensorsAttributes": {"ДУТ бак": self.fuel, "Зажигание": True, "Объем жидкости, м3": 361.55}}])
 
         app = Starlette(routes=[Route("/api/session/token", token, methods=["POST"]), Route("/api/devices", devices),
                                 Route("/api/devices/{d:int}/sensors", sensors), Route("/api/positions", positions)])
@@ -771,7 +773,7 @@ def test_fuel_sensor_from_stavtrack_corrects_reconciliation(env):
          "note": "", "readings": [{"name": "Уровень ППМ", "type": "arbitrary", "value": 63.46, "unit": "%"}, {"name": "Плотность", "type": "arbitrary", "value": None, "unit": ""}], "sensors": ["user_param4_4", "Плотность", "Уровень ППМ"], "linked": False},
         {"plate": "Т100АА26", "kind": "tractor", "device": "Вольво T100AA26", "device_id": 11, "liters": 400.0, "age_s": check["vehicles"][1]["age_s"],
          "note": "", "readings": [{"name": "ДУТ бак", "type": "fuel", "value": 400.0, "unit": "л"}, {"name": "Зажигание", "type": "ignition", "value": True, "unit": ""}],
-         "sensors": ["ДУТ бак", "Зажигание"], "linked": False}]
+         "sensors": ["ДУТ бак", "Зажигание", "Объем жидкости, м3"], "linked": False}]
 
     t0 = datetime.now() - timedelta(hours=6)
     weigh(ctx, public, token, "arrival", 15000, t0)
