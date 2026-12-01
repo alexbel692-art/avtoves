@@ -319,7 +319,10 @@ def init_db(db):
                              ("seal", "TEXT NOT NULL DEFAULT ''"),        # номер пломбы на ёмкости клиента
                              ("warranty", "INTEGER"),                     # гарантийный талон: 1 / 0 / NULL — не указано
                              ("seal_photo", "TEXT NOT NULL DEFAULT ''")]),  # фото пломбы: путь в папке данных
-                ("drivers", [("color", "TEXT NOT NULL DEFAULT ''")]),
+                ("drivers", [("color", "TEXT NOT NULL DEFAULT ''"),
+                             # машина и прицеп, которые назначил логист: приложение водителя переключается на них само
+                             ("as_plate", "TEXT NOT NULL DEFAULT ''"), ("as_trailer", "TEXT NOT NULL DEFAULT ''"),
+                             ("as_at", "TEXT"), ("as_by", "TEXT NOT NULL DEFAULT ''")]),
                 ("logists", [("role", "TEXT NOT NULL DEFAULT 'logist'")])):
             have = {r[1] for r in db.conn.execute(f"PRAGMA table_info({table})")}
             for col, ddl in cols:
@@ -589,15 +592,23 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 "seal_photo": bool(r.get("seal_photo"))}
 
     def combo_of(driver: dict) -> tuple[str, str]:
-        last = db.q("SELECT plate, trailer FROM weighings WHERE driver_id=? ORDER BY id DESC LIMIT 1", (driver["id"],))
+        """На какой машине водитель: назначенная логистом, пока водитель после назначения не ездил на другой;
+        иначе — по последнему взвешиванию или выгрузке."""
+        w = db.q("SELECT plate, trailer, ts FROM weighings WHERE driver_id=? AND plate<>'' ORDER BY id DESC LIMIT 1", (driver["id"],))
+        u = db.q("SELECT plate, trailer, ts FROM unloads WHERE driver_id=? AND deleted IS NULL ORDER BY ts DESC LIMIT 1",
+                 (driver["id"],))
+        last = max(w + u, key=lambda r: r["ts"]) if w or u else None
+        if driver.get("as_plate") and driver.get("as_at") and (not last or last["ts"] <= driver["as_at"]):
+            return driver["as_plate"], driver.get("as_trailer") or ""
         if last:
-            return last[0]["plate"], last[0].get("trailer") or ""
-        # ещё не взвешивался — машина из последней выгрузки
-        last = db.q("SELECT plate, trailer FROM unloads WHERE driver_id=? AND deleted IS NULL ORDER BY ts DESC LIMIT 1",
-                    (driver["id"],))
-        if last:
-            return last[0]["plate"], last[0].get("trailer") or ""
+            return last["plate"], last.get("trailer") or ""
         return driver.get("plate") or "", ""
+
+    def assigned_of(driver: dict) -> dict | None:
+        if not driver.get("as_plate") or not driver.get("as_at"):
+            return None
+        return {"plate": driver["as_plate"], "trailer": driver.get("as_trailer") or "", "at": driver["as_at"],
+                "by": driver.get("as_by") or ""}
 
     def road_info(plate: str) -> dict | None:
         """Сколько газа в машине по весам с учётом выгрузок после выезда с базы."""
@@ -675,7 +686,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
             "trailers": sorted(v["plate"] for v in vs if v.get("kind") == "trailer"),
             "kinds": {v["plate"]: v.get("kind") or "" for v in vs},
             "tanks": {v["plate"]: v.get("tank_l") for v in vs if v.get("tank_l")},
-            "plate": plate, "trailer": trailer,
+            "plate": plate, "trailer": trailer, "assigned": assigned_of(d),
             "scale": {"connected": sc["connected"], "weight": sc["weight"], "stable": sc["stable"]},
             "state_text": c["state_text"], "warning": c["warning"],
             "clients": db.q("SELECT id, name, private FROM clients WHERE active=1 ORDER BY name"),
@@ -1763,6 +1774,46 @@ def build_routes(ctx, public: bool) -> list[Route]:
                              "unloaded": round(sum(e.get("liters", 0) for e in ev if e["kind"] == "unload"), 2),
                              "refueled": round(sum(e.get("liters", 0) for e in ev if e["kind"] == "refuel"), 2)})
 
+    # ---- логист назначает водителю машину и прицеп: приложение водителя переключается на них само
+    @handler
+    async def driver_vehicle_api(request: Request):
+        u = logist_of(request)
+        if u["role"] == "manager":
+            raise Bad("Машины назначает логист", 403)
+        did = int(request.path_params["did"])
+        d = db.q("SELECT * FROM drivers WHERE id=? AND active=1", (did,))
+        if not d:
+            raise Bad("Водитель не найден", 404)
+        b = await body(request)
+        plate = norm_plate(str(b.get("plate") or ""))[0]
+        trailer = norm_plate(str(b.get("trailer") or ""))[0] if b.get("trailer") else ""
+        if plate:
+            veh = db.vehicle(plate)
+            if not veh:
+                raise Bad("Такой машины нет в справочнике")
+            if veh.get("kind") == "trailer":
+                raise Bad("Это прицеп — выберите машину")
+            if veh.get("blocked"):
+                raise Bad("Машина в стоп-листе")
+            if trailer:
+                tv = db.vehicle(trailer)
+                if not tv or tv.get("kind") != "trailer":
+                    raise Bad("Такого прицепа нет в справочнике")
+                if trailer == plate:
+                    raise Bad("Прицеп не может совпадать с машиной")
+            # машину не даём двум водителям сразу
+            other = db.q("SELECT name FROM drivers WHERE id<>? AND active=1 AND as_plate=? AND as_at IS NOT NULL", (did, plate))
+            if other:
+                raise Bad(f"Машина {plate} уже назначена: {other[0]['name']}", 409)
+        else:
+            trailer = ""
+        now = datetime.now().isoformat(timespec="milliseconds")      # повторное назначение в ту же секунду — тоже новое
+        db.x("UPDATE drivers SET as_plate=?, as_trailer=?, as_at=?, as_by=? WHERE id=?",
+             (plate, trailer, now if plate else None, u.get("name") or u["login"], did))
+        if plate:
+            push(did, "Вам назначена машина", plate + (f" + прицеп {trailer}" if trailer else ""))
+        return JSONResponse({"ok": True, "plate": plate, "trailer": trailer})
+
     # ---- газ по машине: все операции с газом за период и остаток в цистерне после каждой
     @handler
     async def vehicle_gas_api(request: Request):
@@ -2116,6 +2167,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
             tank = stv.tanks(plate, trailer)
             road = road_info(plate)
             drivers.append({"id": d["id"], "name": d["name"], "plate": plate, "trailer": trailer, "color": driver_color(d),
+                            "assigned": assigned_of(d),
                             "tank_l": tank.get("прицеп") or tank.get("машина"),
                             "left_l": road["left_l"] if road else None})
         plates = {d["id"]: d["plate"] for d in drivers}
@@ -2592,6 +2644,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/stations", stations_api, methods=["GET", "POST"]),
         Route("/api/logist/bases", bases_api, methods=["GET", "POST"]),
         Route("/api/logist/vehicle-gas", vehicle_gas_api),
+        Route("/api/logist/drivers/{did:int}/vehicle", driver_vehicle_api, methods=["POST"]),
         Route("/api/logist/seal/{uid}", seal_photo),
         Route("/api/logist/live", live_api),
         Route("/api/logist/search", search_api),

@@ -434,6 +434,12 @@ html.dark .dcard { background:linear-gradient(180deg, color-mix(in srgb, var(--d
 .dstate { padding-left:28px; }
 .dmove { min-height:38px; font-size:14px; margin-top:10px; border-radius:10px; border:1.5px solid #2f6fd0; }
 html.dark .dmove { background:#0b1a31; color:var(--ink); }
+.dplate-btn { display:flex; align-items:center; gap:8px; width:100%; margin-top:6px; padding:6px 10px; min-height:0; border-radius:10px;
+  border:1px dashed var(--line); background:none; color:var(--ink); text-align:left; font-weight:600; font-size:14.5px; }
+.dplate-btn svg.ri { width:18px; height:18px; color:var(--drv, var(--accent)); }
+.dplate-btn span { flex:1; } .dplate-btn small { color:var(--muted); font-weight:400; font-size:12px; }
+.dplate-btn.set { border-style:solid; border-color:color-mix(in srgb, var(--drv, #2f80ed) 60%, transparent); }
+.dplate-btn:hover { border-color:var(--accent); }
 .dempty { display:flex; flex-direction:column; align-items:center; gap:10px; border:1.5px dashed var(--line); border-radius:12px; padding:34px 10px; color:var(--muted); font-size:16px; }
 .dempty svg.ri { width:40px; height:40px; stroke-width:1.6; }
 /* ---- день водителя */
@@ -1589,7 +1595,10 @@ async function renderDispatch() {
         driver ? el('div', { class: 'dname' }, navIcon('truck', 'dico'), el('b', null, driver.name), el('button', { class: 'small dday', title: 'День водителя', onclick: () => showTimeline(driver, dispDay) }, navIcon('sun', 'ri'), 'День'))
           : el('div', { class: 'dname' }, navIcon('layers', 'dico'), el('b', null, 'Без водителя'),
             mine.length ? el('span', { class: 'dcount' }, `${mine.length} ${mine.length % 10 === 1 && mine.length % 100 !== 11 ? 'заявка' : [2, 3, 4].includes(mine.length % 10) && ![12, 13, 14].includes(mine.length % 100) ? 'заявки' : 'заявок'} · ${fmt(mine.reduce((a, l) => a + (l.liters || 0), 0))} л`) : null),
-        driver ? el('div', { class: 'dplate' }, driver.plate ? driver.plate + (driver.trailer ? ' + ' + driver.trailer : '') : 'Машина не выбрана') : el('div', { class: 'dplate' }, mine.length ? 'Перетащите на водителя' : 'Всё распределено'),
+        driver ? el('button', { class: 'dplate dplate-btn' + (driver.assigned ? ' set' : ''), title: 'Назначить машину и прицеп — водитель сразу увидит её в приложении',
+          onclick: () => pickVehicle(driver) }, navIcon('truck', 'ri'),
+          el('span', null, driver.plate ? driver.plate + (driver.trailer ? ' + ' + driver.trailer : '') : 'Машина не выбрана'),
+          driver.assigned ? el('small', null, 'назначил логист') : el('small', null, 'назначить')) : el('div', { class: 'dplate' }, mine.length ? 'Перетащите на водителя' : 'Всё распределено'),
         driver && cap !== null && cap !== undefined ? [el('div', { class: 'load' + (over ? ' over' : ''), role: 'img', 'aria-label': `Заявки ${fmt(planned)} л из ${fmt(cap)} л` },
           el('div', { style: `width:${Math.min(100, cap > 0 ? planned / cap * 100 : 100)}%` })),
           el('div', { class: 'loadtxt' + (over ? ' bad' : '') }, `${fmt(planned)} из ${fmt(cap)} л` + (driver.left_l !== null && driver.left_l !== undefined ? ' в цистерне' : ' объём цистерны') + (over ? ' — не хватит' : ''))]
@@ -1604,6 +1613,17 @@ async function renderDispatch() {
       dispDay !== today ? el('button', { onclick: () => goDay(today) }, 'Сегодня') : null),
     el('p', { class: 'note' }, 'Перетащите заявку на водителя — она сразу уйдёт ему в приложение. Полоска под водителем: сколько литров в его заявках и сколько газа у него в цистерне.'),
     r.leads.length ? el('div', { class: 'board', id: 'board' }, column(null), r.drivers.map(column)) : el('p', { class: 'empty' }, 'На ' + ruDay(dispDay) + ' заявок нет.'));
+}
+
+// ----- логист назначает водителю машину и прицеп
+function pickVehicle(driver) {
+  const vs = refs.vehicles || [];
+  const cars = vs.filter((v) => v.kind !== 'trailer'), trailers = vs.filter((v) => v.kind === 'trailer');
+  const cur = driver.assigned || { plate: driver.plate, trailer: driver.trailer };
+  form('Машина для водителя ' + driver.name, [
+    { name: 'plate', label: 'Машина', value: cur.plate || '', options: [{ value: '', label: '— не назначать —' }].concat(cars.map((v) => ({ value: v.plate, label: v.plate + (v.tank_l ? ` · ${fmt(v.tank_l)} л` : '') }))) },
+    { name: 'trailer', label: 'Прицеп', value: cur.trailer || '', options: [{ value: '', label: 'без прицепа' }].concat(trailers.map((v) => ({ value: v.plate, label: v.plate + (v.tank_l ? ` · ${fmt(v.tank_l)} л` : '') }))) },
+  ], 'Назначить', (v) => api(`/api/logist/drivers/${driver.id}/vehicle`, 'POST', v));
 }
 
 // ----- день водителя по времени

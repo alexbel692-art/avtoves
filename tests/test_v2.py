@@ -1752,3 +1752,61 @@ def test_gas_by_vehicle_ledger(env):
         page.screenshot(path=SHOTS / "gas-by-vehicle.png", full_page=True)
         browser.close()
     assert errors == []
+
+
+def test_logist_assigns_vehicle_to_driver(env):
+    """Логист назначает водителю машину и прицеп — приложение водителя переключается на них само."""
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    ctx.db.save_vehicle({"plate": "Т100АА26", "kind": "tractor", "tank_l": 45000})
+    ctx.db.save_vehicle({"plate": "АВ123477", "kind": "trailer", "tank_l": 45000})
+    ctx.db.save_vehicle({"plate": "М222ММ77", "kind": ""})
+    token = driver_token(public)
+    did = call(public, "/api/app/me", token=token)[1]["driver"]["id"]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 390, "height": 844})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("window.Android = { notify() {}, requestPush() {} };")
+        page.goto(APP_HTML.as_uri())
+        page.fill("#server", public)
+        page.fill("#login", "ivanov")
+        page.fill("#password", PASSWORD)
+        page.click("#enter")
+        expect(page.locator("#change-vehicle")).to_be_visible()
+        # логист назначил сцепку
+        code, res = call(public, f"/api/logist/drivers/{did}/vehicle", "POST", {"plate": "Т100АА26", "trailer": "АВ123477"}, logist)
+        assert code == 200, res
+        me = call(public, "/api/app/me", token=token)[1]
+        assert me["assigned"]["plate"] == "Т100АА26" and me["assigned"]["trailer"] == "АВ123477" and me["plate"] == "Т100АА26"
+        page.evaluate("sync(true)")
+        expect(page.locator("#change-vehicle")).to_contain_text("Т100АА26")
+        expect(page.locator("#change-vehicle")).to_contain_text("АВ123477")
+        expect(page.locator(".toast")).to_contain_text("Логист назначил машину")
+        page.click("#change-vehicle")
+        expect(page.locator("#assigned-hint")).to_contain_text("Т100АА26 + АВ123477")
+        page.screenshot(path=SHOTS / "app-assigned-vehicle.png")
+        # водитель может сменить сам; новое назначение логиста снова переключит
+        page.click("button.pick:has-text('М222ММ77')")
+        page.click("#vehicle-done")
+        expect(page.locator("#change-vehicle")).to_contain_text("М222ММ77")
+        call(public, f"/api/logist/drivers/{did}/vehicle", "POST", {"plate": "Т100АА26"}, logist)
+        page.evaluate("sync(true)")
+        expect(page.locator("#change-vehicle")).to_contain_text("Т100АА26")
+        browser.close()
+    assert errors == []
+    # в диспетчерской машина водителя — назначенная
+    day = datetime.now().strftime("%Y-%m-%d")
+    drv = next(d for d in call(public, f"/api/logist/amo/leads?day={day}", token=logist)[1]["drivers"] if d["id"] == did)
+    assert (drv["plate"], drv["trailer"], drv["assigned"]["plate"]) == ("Т100АА26", "", "Т100АА26")
+    # одну машину двум водителям не дать; прицеп вместо машины, неизвестный номер — понятные ошибки
+    other = next(d["id"] for d in ctx.db.q("SELECT id FROM drivers WHERE id<>? AND active=1", (did,)))
+    code, res = call(public, f"/api/logist/drivers/{other}/vehicle", "POST", {"plate": "Т100АА26"}, logist)
+    assert code == 409 and "уже назначена" in res["error"]
+    assert "прицеп" in call(public, f"/api/logist/drivers/{other}/vehicle", "POST", {"plate": "АВ123477"}, logist)[1]["error"]
+    assert "нет в справочнике" in call(public, f"/api/logist/drivers/{other}/vehicle", "POST", {"plate": "Х999ХХ99"}, logist)[1]["error"]
+    assert call(public, f"/api/logist/drivers/{did}/vehicle", "POST", {"plate": "Т100АА26"}, token)[0] == 401
+    # снять назначение
+    assert call(public, f"/api/logist/drivers/{did}/vehicle", "POST", {"plate": ""}, logist)[0] == 200
+    assert call(public, "/api/app/me", token=token)[1]["assigned"] is None

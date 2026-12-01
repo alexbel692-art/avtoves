@@ -249,11 +249,27 @@ async function sync(quiet) {
     data.me = await authed('/api/app/me' + (data.plate ? '?plate=' + encodeURIComponent(data.plate) + (data.trailer ? '&trailer=' + encodeURIComponent(data.trailer) : '') : ''));
     if (first) data.seenOrders = (data.me.orders || []).map((o) => o.id);
     else announceOrders();
-    if (!data.picked) {
+    // логист назначил машину (или сменил назначение) — переключаемся на неё сами
+    const as = data.me.assigned;
+    let switched = false;
+    if (as && as.at && as.at !== data.assignedAt) {
+      switched = as.plate !== data.plate || (as.trailer || '') !== (data.trailer || '');
+      data.plate = as.plate;
+      data.trailer = as.trailer || '';
+      data.assignedAt = as.at;
+      data.picked = false;
+      if (switched && !first) toast('Логист назначил машину: ' + as.plate + (as.trailer ? ' + ' + as.trailer : ''));
+    } else if (!data.picked) {
       data.plate = data.me.plate || '';
       data.trailer = data.me.trailer || '';
     }
     saveData();
+    if (switched) {
+      setTimeout(() => {
+        if (screen === 'main' || screen === 'day' || screen === 'vehicle') render();   // в шапке — назначенная машина
+        sync(true);                                    // остаток и датчик цистерны — уже по ней
+      }, 50);
+    }
     online = true;
     if (data.queue.length) setTimeout(sync, 200);
   } catch (err) {
@@ -704,6 +720,7 @@ function renderVehicle() {
     topBar(() => { screen = 'main'; render(); }),
     page('solo',
       el('h1', null, 'На какой машине работаете?'),
+      m.assigned ? el('p', { class: 'hint', id: 'assigned-hint' }, 'Логист назначил: ' + m.assigned.plate + (m.assigned.trailer ? ' + ' + m.assigned.trailer : '')) : null,
       el('p', null),
       m.plates.length ? list('plate', m.plates)
         : el('p', { class: 'empty' }, 'Списка машин пока нет. Нужна связь с сервером, а машины добавляет весовщик в справочник ТС.'),
