@@ -22,6 +22,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
+import android.widget.FrameLayout;
 import android.webkit.WebView;
 
 import com.google.firebase.messaging.FirebaseMessaging;
@@ -30,6 +31,7 @@ import org.json.JSONObject;
 
 public class MainActivity extends Activity {
     private WebView webView;
+    private FrameLayout frame;
     private static final int PICK_PHOTO = 7;
     private static final int ASK_LOCATION = 8;
     private ValueCallback<Uri[]> photoCallback;
@@ -210,7 +212,12 @@ public class MainActivity extends Activity {
                 callback.invoke(origin, ok, false);
             }
         });
-        setContentView(webView);
+        // Страница — внутри рамки: отступы от строки состояния и нижней панели ставим рамке.
+        // У самого WebView отступы не работают — страница всё равно уходит под часы и панель задач планшета.
+        frame = new FrameLayout(this);
+        frame.addView(webView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
+        setContentView(frame);
         fitSystemBars();
         if (Build.VERSION.SDK_INT >= 33) {
             // Android 16 больше не вызывает onBackPressed: «Назад» приходит сюда
@@ -224,6 +231,7 @@ public class MainActivity extends Activity {
     private void fitSystemBars() {
         int steel = Color.rgb(0xDF, 0xE5, 0xEA);              // фон страницы приложения
         getWindow().getDecorView().setBackgroundColor(steel);
+        frame.setBackgroundColor(steel);
         webView.setBackgroundColor(steel);
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController bars = getWindow().getInsetsController();
@@ -232,12 +240,15 @@ public class MainActivity extends Activity {
                         | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                 bars.setSystemBarsAppearance(light, light);
             }
-            webView.setOnApplyWindowInsetsListener((View v, WindowInsets insets) -> {
+            frame.setOnApplyWindowInsetsListener((View v, WindowInsets insets) -> {
+                // строка состояния, вырез камеры, нижняя панель / панель задач планшета, клавиатура
                 android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars()
-                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()
+                        | WindowInsets.Type.tappableElement());
                 v.setPadding(i.left, i.top, i.right, i.bottom);
                 return WindowInsets.CONSUMED;
             });
+            frame.requestApplyInsets();
         }
     }
 
