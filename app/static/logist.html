@@ -97,7 +97,8 @@ button.tile:hover { border-color:var(--accent); }
 .chart .hit.pick { cursor:pointer; }
 .chart text.on { fill:var(--ink); font-weight:700; }
 .chart .avg { stroke:#15202b; stroke-dasharray:5 4; stroke-width:1.2; opacity:.55; }
-.chart text.avg-t { fill:var(--ink); font-weight:600; }
+.chart text.avg-t { fill:var(--ink); font-weight:600; pointer-events:none; }
+.chart text, .chart line, .chart .lbl-mark { pointer-events:none; }
 .hbars .val small { color:var(--muted); }
 .split-bar { display:flex; gap:2px; height:22px; border-radius:6px; overflow:hidden; margin:6px 0 12px; }
 .split-bar div { min-width:3px; }
@@ -1219,7 +1220,7 @@ async function renderReport() {
     el('div', { class: 'rep-kpis' },
       el('div', { class: 'rk rep-main' }, el('span', { class: 'rk-i' }, navIcon('layers')),
         el('div', null, el('div', { class: 'v' }, el('b', { id: 'r-total' }, fmt(rep.total)), el('small', null, ' л')),
-          el('div', { class: 'k' }, 'выгрузок: ', el('span', { id: 'r-count' }, rep.count)))),
+          el('div', { class: 'k' }, 'выгрузок: ', el('span', { id: 'r-count' }, rep.count), rep.money ? ' · ' + fmt(Math.round(rep.money)) + ' ₽' : ''))),
       groupsDef.map(([id, title, icon, cls, rows, w]) => {
         const lead = rows[0];
         return el('button', { class: 'rep-g ' + cls, 'aria-pressed': repBreak === id ? 'true' : 'false', 'data-group': id, disabled: !rows.length,
@@ -1233,10 +1234,11 @@ async function renderReport() {
     el('section', { class: 'card rep-list' },
       el('div', { class: 'card-h' }, el('h2', null, 'Выгрузки'), el('small', null, rep.unloads.length ? `${ruDay(filter.from)} — ${ruDay(filter.to)}` : 'За выбранный период выгрузок нет.')),
       rep.unloads.length ? el('div', { class: 'scroll' }, el('table', { id: 'unloads' },
-        el('thead', null, el('tr', null, ['Время', 'Водитель', 'Машина', 'Клиент'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Литры'), ['Счёт или оплата', 'Пломба, талон'].map((t) => el('th', null, t)), el('th', { class: 'num', title: 'По датчику ППМ через Ставтрэк сразу после выгрузки' }, 'СУГ после, %'), ['Комментарий', ''].map((t) => el('th', null, t)))),
+        el('thead', null, el('tr', null, ['Время', 'Водитель', 'Машина', 'Клиент'].map((t) => el('th', null, t)), ['Литры', 'Цена, ₽/л', 'Сумма, ₽'].map((t) => el('th', { class: 'num' }, t)), ['Счёт или оплата', 'Пломба, талон'].map((t) => el('th', null, t)), el('th', { class: 'num', title: 'По датчику ППМ через Ставтрэк сразу после выгрузки' }, 'СУГ после, %'), ['Комментарий', ''].map((t) => el('th', null, t)))),
         el('tbody', null, rep.unloads.map((u) => el('tr', null, el('td', null, when(u.ts)), el('td', null, u.driver), el('td', null, u.plate + (u.trailer ? ' + ' + u.trailer : '')),
           el('td', null, u.client), el('td', { class: 'num' }, el('b', null, fmt(u.liters))),
-          el('td', null, { pending: el('span', { class: 'badge b-go' }, 'счёт нужно выставить'), done: el('span', { class: 'badge b-done' }, 'счёт выставлен') }[u.invoice] || (u.paid === 'no' ? el('span', { class: 'badge b-bad' }, 'не оплачено') : (u.paid === 'yes' ? el('span', { class: 'badge b-done' }, 'оплачено') : ''))),
+          el('td', { class: 'num' }, u.price ? fmt(u.price) : ''), el('td', { class: 'num' }, u.sum ? el('b', null, fmt(Math.round(u.sum))) : ''),
+          el('td', null, { pending: el('span', { class: 'badge b-go' }, 'счёт нужно выставить'), done: el('span', { class: 'badge b-done' }, 'счёт выставлен') }[u.invoice] || (u.paid === 'no' ? el('span', { class: 'badge b-bad' }, 'не оплачено') : (u.paid === 'yes' ? el('span', { class: 'badge b-done' }, { cash: 'наличные', card: 'карта / перевод' }[u.pay] || 'оплачено') : ''))),
           el('td', null, sealText(u), u.seal_photo ? [sealText(u) ? ' · ' : '', sealLink(u.id)] : null), el('td', { class: 'num', title: u.lpg_note || null }, u.lpg_pct !== null && u.lpg_pct !== undefined ? fmt(u.lpg_pct) + ' %' : (u.lpg_note ? el('small', null, '—') : '')), el('td', null, u.comment),
           el('td', null, me.role === 'manager' ? null : el('div', { class: 'actions' }, el('button', { onclick: () => editUnload(u) }, 'Изменить'),
             el('button', { onclick: () => confirmBox(`Удалить выгрузку: ${u.driver}, ${u.client}, ${fmt(u.liters)} л?`, 'Удалить', () => api('/api/logist/unloads/' + u.id, 'DELETE')) }, 'Удалить'))))))))
@@ -2323,10 +2325,11 @@ async function renderRefuels() {
     el('div', { class: 'controls page-ctl' },
       datePill('С даты', refuelFilter.from, set('from')), datePill('По дату', refuelFilter.to, set('to')),
       el('button', { class: 'primary', id: 'add-station', onclick: () => editStation(null) }, navIcon('plusc', 'bi'), 'Добавить точку заправки')),
-    infoCard('Водитель отмечает в приложении, сколько газа долил в цистерну в пути: точка и литры. Долитый газ учитывается в остатке цистерны и в сверке с весами: отвезено = при выезде + долито − при возврате.'),
+    infoCard('Водитель отмечает в приложении, сколько газа долил в цистерну в пути, и фотографирует накладную. Долитый газ учитывается в остатке цистерны и в сверке с весами: отвезено = при выезде + долито − при возврате.'),
     el('div', { class: 'card rf-kpi' },
       el('div', null, navIcon('refuels', 'ki'), el('div', null, el('div', { class: 'v' }, el('b', { id: 'rf-total' }, fmt(r.total)), el('small', null, ' л')), el('div', { class: 'k' }, 'газа долито'))),
-      el('div', null, navIcon('layers', 'ki'), el('div', null, el('div', { class: 'v', id: 'rf-count' }, fmt(r.refuels.length)), el('div', { class: 'k' }, 'дозаправок')))),
+      el('div', null, navIcon('layers', 'ki'), el('div', null, el('div', { class: 'v', id: 'rf-count' }, fmt(r.refuels.length)), el('div', { class: 'k' }, 'дозаправок'))),
+),
     el('div', { class: 'cards2' },
       el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, navIcon('cal', 'hi'), 'По дням')),
         r.days.length ? el('div', { class: 'scroll' }, el('table', { id: 'rf-days' },
@@ -2340,9 +2343,11 @@ async function renderRefuels() {
           el('button', { onclick: () => editStation(st) }, navIcon('pencil', 'bi'), 'Изменить'))))
           : el('p', { class: 'empty' }, 'Добавьте точки, где водители могут дозаправить цистерну газом.'))),
     r.refuels.length ? el('section', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, navIcon('refuels', 'hi'), 'Дозаправки')), el('div', { class: 'scroll' }, el('table', { id: 'refuels' },
-      el('thead', null, el('tr', null, ['Время', 'Водитель', 'Машина', 'Точка'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Газа, л'), ['Комментарий', ''].map((t) => el('th', null, t)))),
+      el('thead', null, el('tr', null, ['Время', 'Водитель', 'Машина', 'Точка'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Газа, л'), ['Накладная', 'Комментарий', ''].map((t) => el('th', null, t)))),
       el('tbody', null, r.refuels.map((x) => el('tr', null, el('td', null, when(x.ts)), el('td', null, x.driver), el('td', null, x.plate), el('td', null, x.station),
-        el('td', { class: 'num' }, el('b', null, fmt(x.liters))), el('td', null, x.comment),
+        el('td', { class: 'num' }, el('b', null, fmt(x.liters))),
+        el('td', null, x.doc_photo ? el('a', { class: 'seal-photo', href: '/api/logist/waybill/' + encodeURIComponent(x.id) + '?t=' + encodeURIComponent(token), target: '_blank', rel: 'noopener' }, 'фото накладной') : el('span', { class: 'bad' }, 'нет фото')),
+        el('td', null, x.comment),
         el('td', null, el('button', { onclick: () => confirmBox(`Удалить дозаправку: ${x.driver}, ${fmt(x.liters)} л газа?`, 'Удалить', () => api('/api/logist/refuels/' + encodeURIComponent(x.id), 'DELETE')) }, 'Удалить')))))))) : null);
 }
 

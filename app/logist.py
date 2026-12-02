@@ -318,12 +318,16 @@ def init_db(db):
                              ("paid_by", "TEXT NOT NULL DEFAULT ''"),
                              ("seal", "TEXT NOT NULL DEFAULT ''"),        # номер пломбы на ёмкости клиента
                              ("warranty", "INTEGER"),                     # гарантийный талон: 1 / 0 / NULL — не указано
-                             ("seal_photo", "TEXT NOT NULL DEFAULT ''")]),  # фото пломбы: путь в папке данных
+                             ("seal_photo", "TEXT NOT NULL DEFAULT ''"),  # фото пломбы: путь в папке данных
+                             # цена за литр (₽) и форма оплаты: cash / card / invoice / unpaid
+                             ("price", "REAL"), ("pay", "TEXT NOT NULL DEFAULT ''")]),
                 ("drivers", [("color", "TEXT NOT NULL DEFAULT ''"),
                              # машина и прицеп, которые назначил логист: приложение водителя переключается на них само
                              ("as_plate", "TEXT NOT NULL DEFAULT ''"), ("as_trailer", "TEXT NOT NULL DEFAULT ''"),
                              ("as_at", "TEXT"), ("as_by", "TEXT NOT NULL DEFAULT ''")]),
-                ("logists", [("role", "TEXT NOT NULL DEFAULT 'logist'")])):
+                ("logists", [("role", "TEXT NOT NULL DEFAULT 'logist'")]),
+                # дозаправка газом: фото накладной (путь в папке данных)
+                ("refuels", [("doc_photo", "TEXT NOT NULL DEFAULT ''")])):
             have = {r[1] for r in db.conn.execute(f"PRAGMA table_info({table})")}
             for col, ddl in cols:
                 if col not in have:
@@ -589,7 +593,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 "paid": r.get("paid") or "", "order_id": r.get("order_id"),
                 "seal": r.get("seal") or "", "warranty": r.get("warranty"),
                 "lpg_pct": r.get("lpg_pct"), "lpg_note": r.get("lpg_note") or "",
-                "seal_photo": bool(r.get("seal_photo"))}
+                "seal_photo": bool(r.get("seal_photo")), "price": r.get("price"), "pay": r.get("pay") or "",
+                "sum": round(r["price"] * r["liters"], 2) if r.get("price") else None}
 
     def combo_of(driver: dict) -> tuple[str, str]:
         """На какой машине водитель: назначенная логистом, пока водитель после назначения не ездил на другой;
@@ -803,17 +808,27 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 raise Bad("Заказ уже выполнен")
         cid = order["client_id"] if order else client_id_for(op)
         client = db.q("SELECT * FROM clients WHERE id=?", (cid,))[0]
+        pay = str(op.get("pay") or "")
+        if pay and pay not in UNLOAD_PAY:
+            raise Bad("Неизвестная форма оплаты")
+        price = price_value(op.get("price"))
+        if pay in ("cash", "card") and price is None:
+            raise Bad("Укажите цену за литр: клиент заплатил на месте")
         paid = ""
         if isinstance(op.get("paid"), bool):
             paid = "yes" if op["paid"] else "no"
+        if pay in ("cash", "card"):
+            paid = "yes"
+        elif pay == "unpaid":
+            paid = "no"
         if client["private"] and not paid:
             raise Bad("Укажите, оплатил ли клиент")
         if client["legal"] or (client["reviewed"] and not client["private"]):
             paid = ""          # юрлицу выставляют счёт, на своих объектах оплаты нет
         db.x("INSERT INTO unloads(id,driver_id,driver,plate,trailer,client_id,liters,ts,comment,created,order_id,paid,"
-             "seal,warranty) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+             "seal,warranty,price,pay) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
              (uid, d["id"], d["name"], plate, trailer, cid, amount, ts, comment, now_iso(),
-              order["id"] if order else None, paid, seal, warranty))
+              order["id"] if order else None, paid, seal, warranty, price, pay))
         if order:
             db.x("UPDATE orders SET status='done', closed=?, unload_id=?, reason='' WHERE id=?", (ts, uid, order["id"]))
         refresh_invoice(uid)
@@ -825,20 +840,33 @@ def build_routes(ctx, public: bool) -> list[Route]:
             f.write_bytes(seal_jpg)
             db.x("UPDATE unloads SET seal_photo=? WHERE id=?", (rel, uid))
 
-    def photo_bytes(value) -> bytes | None:
+    def photo_bytes(value, what: str = "пломбы") -> bytes | None:
         """Фото с телефона (data:image/jpeg;base64,…): только JPEG, не больше 3 МБ."""
         if not value:
             return None
         if not isinstance(value, str) or not value.startswith("data:image/jpeg;base64,") or len(value) > 4_200_000:
-            raise Bad("Фото пломбы: нужен снимок JPEG не больше 3 МБ")
+            raise Bad(f"Фото {what}: нужен снимок JPEG не больше 3 МБ")
         import base64
         try:
             raw = base64.b64decode(value.split(",", 1)[1], validate=True)
         except ValueError as exc:
-            raise Bad("Фото пломбы повреждено") from exc
+            raise Bad(f"Фото {what} повреждено") from exc
         if raw[:3] != b"\xff\xd8\xff":
-            raise Bad("Фото пломбы: нужен снимок JPEG")
+            raise Bad(f"Фото {what}: нужен снимок JPEG")
         return raw
+
+    UNLOAD_PAY = {"cash": "Наличные", "card": "Карта / перевод", "invoice": "По счёту (безнал)", "unpaid": "Не оплатил"}
+
+    def price_value(v) -> float | None:
+        if v in (None, ""):
+            return None
+        try:
+            price = round(float(str(v).replace(",", ".")), 2)
+        except ValueError as exc:
+            raise Bad("Цена за литр: укажите число") from exc
+        if not 0 < price <= 1000:
+            raise Bad("Цена за литр: от 0 до 1000 ₽")
+        return price
 
     def apply_order_status(d: dict, op: dict):
         """Водитель: «Еду к клиенту» (go) или «На месте» (here) — логист видит сразу."""
@@ -863,14 +891,23 @@ def build_routes(ctx, public: bool) -> list[Route]:
         plate = norm_plate(str(op.get("plate") or ""))[0]
         if len(plate) < 6:
             raise Bad("Не выбрана машина")
-        st_ = db.q("SELECT * FROM fuel_stations WHERE id=?", (op.get("station_id"),))
-        if not st_:
-            raise Bad("Выберите точку заправки")
+        # точка заправки — по желанию; главное — литры и фото накладной
+        st_ = db.q("SELECT * FROM fuel_stations WHERE id=?", (op.get("station_id"),)) if op.get("station_id") else []
+        if op.get("station_id") and not st_:
+            raise Bad("Точка заправки не найдена")
         amount = liters_value(op.get("liters"))
+        doc_jpg = photo_bytes(op.get("doc_photo"), "накладной")
+        ts = local_ts(op.get("at"))
         db.x("INSERT INTO refuels(id,driver_id,driver,plate,station_id,station,liters,ts,comment,created) "
              "VALUES(?,?,?,?,?,?,?,?,?,?)",
-             (rid, d["id"], d["name"], plate, st_[0]["id"], st_[0]["name"], amount, local_ts(op.get("at")),
+             (rid, d["id"], d["name"], plate, st_[0]["id"] if st_ else None, st_[0]["name"] if st_ else "", amount, ts,
               text(op.get("comment"), "Комментарий", 200, False), now_iso()))
+        if doc_jpg:
+            rel = f"waybills/{ts[:7]}/{re.sub(r'[^0-9A-Za-z_-]', '', rid)[:64]}.jpg"
+            f = Path(ctx.cfg["data_dir"]) / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_bytes(doc_jpg)
+            db.x("UPDATE refuels SET doc_photo=? WHERE id=?", (rel, rid))
 
     def apply_order_fail(d: dict, op: dict):
         found = db.q("SELECT * FROM orders WHERE id=?", (op.get("order_id"),))
@@ -1198,6 +1235,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
                     for k, v in sorted(totals.items(), key=lambda kv: -kv[1][0])]
 
         return {"from": start, "to": end, "total": round(sum(r["liters"] for r in rows), 2), "count": len(rows),
+                "money": round(sum((r.get("price") or 0) * r["liters"] for r in rows), 2),
                 "by_client": group("client"), "by_driver": group("driver"), "by_plate": group("plate"),
                 "by_trailer": group("trailer"), "unloads": [unload_json(r) for r in rows]}
 
@@ -1247,16 +1285,18 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 ws.append([safe_cell(item["name"]), item["liters"], item["count"]])
         ws.column_dimensions["A"].width = 34
         sh = wb.create_sheet("Выгрузки")
-        sh.append(["Дата и время", "Водитель", "Машина", "Прицеп", "Клиент", "Литры", "Счёт", "Комментарий", "Оплата",
-                   "Номер пломбы", "Гарантийный талон", "СУГ в цистерне после выгрузки, %"])
+        sh.append(["Дата и время", "Водитель", "Машина", "Прицеп", "Клиент", "Литры", "Цена за литр, ₽", "Сумма, ₽",
+                   "Форма оплаты", "Счёт", "Комментарий", "Оплата", "Номер пломбы", "Гарантийный талон",
+                   "СУГ в цистерне после выгрузки, %"])
         for c in sh[1]:
             c.font = bold
         for u in data["unloads"]:
             sh.append([u["ts"].replace("T", " "), safe_cell(u["driver"]), u["plate"], u["trailer"], safe_cell(u["client"]),
-                       u["liters"], {"pending": "нужно выставить", "done": "выставлен"}.get(u["invoice"], ""),
+                       u["liters"], u.get("price"), u.get("sum"), UNLOAD_PAY.get(u.get("pay") or "", ""),
+                       {"pending": "нужно выставить", "done": "выставлен"}.get(u["invoice"], ""),
                        safe_cell(u["comment"]), {"yes": "оплачено", "no": "не оплачено"}.get(u["paid"], ""),
                        safe_cell(u["seal"]), {1: "выдан", 0: "не выдан"}.get(u["warranty"], ""), u["lpg_pct"]])
-        for col, w in zip("ABCDEFGHIJKL", (20, 26, 14, 14, 30, 12, 18, 40, 14, 16, 18, 20)):
+        for col, w in zip("ABCDEFGHIJKLMNO", (20, 26, 14, 14, 30, 12, 14, 14, 20, 18, 40, 14, 16, 18, 20)):
             sh.column_dimensions[col].width = w
         lg = wb.create_sheet("Сверка с весами")
         lg.append(["Выезд", "Возврат", "Машина", "Прицеп", "Водитель", "При выезде, л", "При возврате, л",
@@ -1274,13 +1314,13 @@ def build_routes(ctx, public: bool) -> list[Route]:
             lg.column_dimensions[col].width = 17
         if not owner:
             rf = wb.create_sheet("Дозаправки газом")
-            rf.append(["Дата и время", "Водитель", "Машина", "Точка заправки", "Газа, л", "Комментарий"])
+            rf.append(["Дата и время", "Водитель", "Машина", "Точка заправки", "Газа, л", "Накладная", "Комментарий"])
             for c in rf[1]:
                 c.font = bold
             for r in refuel_rows(data["from"], data["to"]):
                 rf.append([r["ts"].replace("T", " "), safe_cell(r["driver"]), r["plate"], safe_cell(r["station"]),
-                           r["liters"], safe_cell(r["comment"])])
-            for col, w in zip("ABCDEF", (20, 26, 14, 30, 12, 40)):
+                           r["liters"], "есть фото" if r.get("doc_photo") else "", safe_cell(r["comment"])])
+            for col, w in zip("ABCDEFG", (20, 26, 14, 30, 12, 14, 40)):
                 rf.column_dimensions[col].width = w
         buf = io.BytesIO()
         wb.save(buf)
@@ -1686,6 +1726,17 @@ def build_routes(ctx, public: bool) -> list[Route]:
             raise Bad("Не найдено", 404)
         return FileResponse(f)
 
+    # ---- фото накладной к дозаправке
+    @handler
+    async def waybill_photo(request: Request):
+        worker(request, request.query_params.get("t", ""))
+        rows = db.q("SELECT doc_photo FROM refuels WHERE id=?", (request.path_params["rid"],))
+        rel = rows[0]["doc_photo"] if rows else ""
+        f = Path(ctx.cfg["data_dir"]) / rel
+        if not rel or not re.fullmatch(r"waybills/\d{4}-\d{2}/[\w-]+\.jpg", rel) or not f.is_file():
+            raise Bad("Не найдено", 404)
+        return FileResponse(f)
+
     # ---- кабинет в реальном времени: что произошло с прошлого опроса
     @handler
     async def live_api(request: Request):
@@ -2020,8 +2071,11 @@ def build_routes(ctx, public: bool) -> list[Route]:
 
     # ---- дозаправки цистерн газом: точки заправки и учёт по дням
     def refuel_rows(start: str, end: str) -> list[dict]:
-        return db.q("SELECT * FROM refuels WHERE deleted IS NULL AND ts>=? AND ts<=? ORDER BY ts DESC",
+        rows = db.q("SELECT * FROM refuels WHERE deleted IS NULL AND ts>=? AND ts<=? ORDER BY ts DESC",
                     (start, end + "T23:59:59"))
+        for r in rows:
+            r["doc_photo"] = bool(r.get("doc_photo"))
+        return rows
 
     @handler
     async def stations_api(request: Request):
@@ -2646,6 +2700,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/vehicle-gas", vehicle_gas_api),
         Route("/api/logist/drivers/{did:int}/vehicle", driver_vehicle_api, methods=["POST"]),
         Route("/api/logist/seal/{uid}", seal_photo),
+        Route("/api/logist/waybill/{rid}", waybill_photo),
         Route("/api/logist/live", live_api),
         Route("/api/logist/search", search_api),
         Route("/api/logist/driver-day", driver_day_api),

@@ -116,9 +116,9 @@ label.check-row:has(input:checked) { border-color: var(--blue); background: var(
 .empty-card b { display: block; color: var(--ink); font-size: 18px; margin-bottom: 4px; }
 
 /* нижняя панель и действие под большим пальцем */
-.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; height: var(--bar-h); background: var(--paper); border-top: 1px solid var(--line); display: flex; justify-content: center; }
+.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; min-height: 68px; padding-bottom: env(safe-area-inset-bottom); background: var(--paper); border-top: 1px solid var(--line); display: flex; justify-content: center; }
 .tabs > div { display: flex; width: 100%; max-width: 560px; }
-.tabs button { flex: 1; flex-direction: column; gap: 2px; min-height: var(--bar-h); border-radius: 0; box-shadow: none; background: none; font-size: 13px; font-weight: 600; color: var(--muted); padding: 6px 4px; }
+.tabs button { flex: 1; flex-direction: column; gap: 2px; min-height: 67px; border-radius: 0; box-shadow: none; background: none; font-size: 13px; font-weight: 600; color: var(--muted); padding: 6px 4px; }
 .tabs button[aria-current="page"] { color: var(--blue); }
 .tabs button[aria-current="page"] svg.i { background: var(--blue-soft); border-radius: 14px; width: 54px; padding: 2px 15px; box-sizing: content-box; }
 .dock { position: fixed; left: 0; right: 0; bottom: var(--bar-h); z-index: 5; padding: 10px 14px; background: linear-gradient(to top, var(--bg) 70%, rgba(233,237,240,0)); display: flex; justify-content: center; }
@@ -249,6 +249,11 @@ html.theme-sun body { font-size: 19px; font-weight: 600; }
 html.theme-sun .order, html.theme-sun details.more > summary, html.theme-sun .shift-grid div { box-shadow: inset 0 0 0 2px #000; }
 html.theme-sun .order.first { box-shadow: inset 0 0 0 4px #003d99; }
 html.theme-sun .order .acts.go button, html.theme-sun .order .acts.one .stage { box-shadow: inset 0 0 0 2px currentColor; }
+.pay-pick { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 6px; }
+.pay-pick button { min-height: 48px; padding: 8px 10px; font-size: 15px; font-weight: 600; background: var(--paper); color: var(--ink); border: 1.5px solid var(--line); box-shadow: none; }
+.pay-pick button[aria-pressed="true"] { background: var(--blue); color: #fff; border-color: var(--blue); }
+.pay-pick button:last-child:nth-child(odd) { grid-column: 1 / -1; }
+#refuel-price:disabled { opacity: .5; }
 </style>
 </head>
 <body>

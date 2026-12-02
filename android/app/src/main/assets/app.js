@@ -319,7 +319,26 @@ function leftInTank() {
 }
 
 // ----- экраны -----
+// Нижнее меню на планшете и с крупным системным шрифтом выше 68 px: кнопки над ним и отступ снизу
+// считаются от его настоящей высоты, иначе они наезжают на меню.
+let barObserver = null;
+function fitBar() {
+  const bar = document.querySelector('.tabs');
+  const h = bar ? Math.ceil(bar.getBoundingClientRect().height) : 0;
+  if (h && document.documentElement.style.getPropertyValue('--bar-h') !== h + 'px') {
+    document.documentElement.style.setProperty('--bar-h', h + 'px');
+  }
+  if (bar && window.ResizeObserver && (!barObserver || barObserver.el !== bar)) {
+    if (barObserver) barObserver.disconnect();
+    barObserver = new ResizeObserver(() => fitBar());
+    barObserver.el = bar;
+    barObserver.observe(bar);
+  }
+}
+window.addEventListener('resize', () => fitBar());
+
 function render() {
+  requestAnimationFrame(fitBar);
   clearInterval(pollTimer);
   pollTimer = null;
   if (!session) { renderLogin(); return; }
@@ -418,12 +437,15 @@ function distanceM(a, b) {
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * k) * Math.cos(b.lat * k) * Math.sin(dLon / 2) ** 2;
   return 2 * r * Math.asin(Math.sqrt(h));
 }
+let here = null;            // последнее место водителя по GPS: от него строится маршрут
 function watchBase() {
-  const base = me().base;
-  if (!base || geoWatch !== null || !navigator.geolocation || document.hidden) return;
+  // следим за местом и без базы — для маршрута; базу берём на каждом обновлении (она приходит с сервера позже)
+  if (geoWatch !== null || !navigator.geolocation || document.hidden) return;
   try { if (native && native.requestLocation) native.requestLocation(); } catch (e) { /* нет моста */ }
   geoWatch = navigator.geolocation.watchPosition((p) => {
-    const near = distanceM({ lat: p.coords.latitude, lon: p.coords.longitude }, base) <= (base.radius_m || 400);
+    here = { lat: p.coords.latitude, lon: p.coords.longitude, at: Date.now() };
+    const base = me().base;
+    const near = !!base && distanceM({ lat: p.coords.latitude, lon: p.coords.longitude }, base) <= (base.radius_m || 400);
     if (near !== atBase) { atBase = near; if (screen === 'main') render(); }
   }, () => { /* нет доступа к местоположению — просто без подсказки */ }, { enableHighAccuracy: false, maximumAge: 60000, timeout: 30000 });
 }
@@ -433,6 +455,8 @@ document.addEventListener('visibilitychange', () => {
 
 function renderMain() {
   watchBase();
+  const base = me().base;                // база могла прийти с сервера позже, чем GPS — сверяем по последнему месту
+  if (here && base) atBase = distanceM(here, base) <= (base.radius_m || 400);
   const left = leftInTank();
   const tank = tankOf();
   const orders = activeOrders();
@@ -482,7 +506,8 @@ function renderDay() {
       refuelsFor(selectedDate).list.length ? [el('h2', null, 'Дозаправки газом: ', el('span', { id: 'refuel-total' }, fmt(refuelsFor(selectedDate).total)), ' л'),
         refuelsFor(selectedDate).list.map((r) => el('article', { class: 'trip' + (r.pending ? ' pending' : '') },
           el('div', { class: 'top2' }, el('span', null, r.station), el('b', null, fmt(r.liters) + ' л')),
-          el('div', { class: 'meta' }, r.plate + ' · ' + new Date(r.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + (r.comment ? '. ' + r.comment : '') + (r.pending ? '. Ждёт связи' : ''))))] : null,
+          el('div', { class: 'meta' }, r.plate + ' · ' + new Date(r.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+            + (r.comment ? '. ' + r.comment : '') + (r.pending ? '. Ждёт связи' : ''))))] : null,
       shiftCard(selectedDate),
       el('h2', null, 'Оформление'), themePicker(),
       el('h2', null, 'Учётная запись'),
@@ -585,12 +610,18 @@ function openNavigator(list, app) {
   const withPoints = list.filter(hasPoint);
   const points = withPoints.slice(0, 50).map((o) => `${o.lat},${o.lon}`).join('~');
   const text = withPoints.length ? '' : (list[0].address || '').trim().slice(0, 300);
+  const fromPt = here && Date.now() - here.at < 15 * 60000 ? `${here.lat.toFixed(6)},${here.lon.toFixed(6)}` : '';
   try {
+    if (native && native.routeFrom) { native.routeFrom(app || 'maps', fromPt, points, text); return; }
     if (native && native.route) { native.route(app || 'maps', points, text); return; }
     if (points && native && native.openRoute) { native.openRoute(points); return; }
   } catch (e) { /* нет моста */ }
-  const to = points || encodeURIComponent(text);
-  window.open(`https://yandex.ru/maps/?rtext=~${to}&rtt=auto`, '_blank');
+  const from = here && Date.now() - here.at < 15 * 60000 ? `${here.lat.toFixed(6)},${here.lon.toFixed(6)}` : '';
+  if (!points) {                       // нет координат: Карты по одному адресу маршрут не строят — показываем место
+    window.open('https://yandex.ru/maps/?text=' + encodeURIComponent(text), '_blank');
+    return;
+  }
+  window.open(`https://yandex.ru/maps/?rtext=${from}~${points}&rtt=auto`, '_blank');
 }
 function failOrder(o) {
   const reason = el('input', { id: 'fail-reason', maxlength: 200 });
@@ -627,7 +658,8 @@ function renderUnload(u) {
 function refuelsFor(day) {
   const known = new Set((me().refuels || []).map((r) => r.id));
   const pending = data.queue.filter((op) => op.type === 'refuel' && !known.has(op.id))
-    .map((op) => ({ id: op.id, plate: op.plate, station: op.station_label, liters: op.liters, ts: op.at, comment: op.comment, pending: true }));
+    .map((op) => ({ id: op.id, plate: op.plate, station: op.station_label, liters: op.liters, ts: op.at, comment: op.comment,
+      pending: true }));
   const list = pending.concat(me().refuels || []).filter((r) => localDate(new Date(r.ts)) === day)
     .sort((a, b) => (new Date(a.ts) < new Date(b.ts) ? 1 : -1));
   return { list, total: list.reduce((sum, r) => sum + Math.round(r.liters * 100), 0) / 100 };
@@ -635,23 +667,25 @@ function refuelsFor(day) {
 function renderRefuelForm() {
   const stations = me().stations || [];
   const error = el('div', { class: 'error', role: 'alert', id: 'refuel-error' });
-  const station = el('select', { id: 'station' }, el('option', { value: '' }, 'Где дозаправились'),
+  const station = el('select', { id: 'station' }, el('option', { value: '' }, stations.length ? 'Где дозаправились (если нужно)' : 'нет точек'),
     stations.map((st) => el('option', { value: st.id }, st.name + (st.address ? ' — ' + st.address : ''))));
   if (stations.length === 1) station.value = String(stations[0].id);
   const liters = el('input', { id: 'refuel-liters', inputmode: 'none', autocomplete: 'off', class: 'big-num' });
+  let docPhoto = '';
   const comment = el('input', { id: 'refuel-comment', maxlength: 200 });
+  liters.addEventListener('input', () => { error.textContent = ''; });
   const form = el('form', {
     id: 'refuel-form',
     onsubmit: (event) => {
       event.preventDefault();
       const st = stations.find((x) => String(x.id) === station.value);
-      if (!st) { error.textContent = 'Выберите точку заправки.'; return; }
       const value = Number(liters.value.replace(',', '.').trim());
       if (!Number.isFinite(value) || value <= 0) { error.textContent = 'Укажите, сколько литров газа долили.'; return; }
       if (value > 200000) { error.textContent = 'Слишком большое значение: не больше 200 000 л.'; return; }
+      if (!docPhoto) { error.textContent = 'Сфотографируйте накладную.'; return; }
       const now = new Date();
-      enqueue({ type: 'refuel', id: uuid(), plate: data.plate, station_id: st.id, station_label: st.name,
-        liters: Math.round(value * 100) / 100, at: now.toISOString(), comment: comment.value.trim() });
+      enqueue({ type: 'refuel', id: uuid(), plate: data.plate, station_id: st ? st.id : null, station_label: st ? st.name : '',
+        liters: Math.round(value * 100) / 100, at: now.toISOString(), comment: comment.value.trim(), doc_photo: docPhoto });
       screen = 'main';
       toast('Дозаправка записана');
       render();
@@ -659,14 +693,16 @@ function renderRefuelForm() {
     },
   },
   el('div', { class: 'target' }, el('b', null, 'Газ в цистерну'), el('div', null, data.plate + (data.trailer ? ' + ' + data.trailer : ''))),
-  stations.length ? [el('label', { for: 'station' }, 'Точка заправки'), station] : el('p', { class: 'empty' }, 'Логист ещё не добавил точки заправки газом.'),
   el('label', { for: 'refuel-liters' }, 'Сколько газа долили в цистерну, литров'), liters, numberPad(liters, []),
+  el('label', null, 'Накладная'),
+  photoField((v) => { docPhoto = v; error.textContent = ''; }, { id: 'doc-photo', what: 'накладной', button: 'Сфотографировать накладную' }),
+  stations.length ? [el('label', { for: 'station' }, 'Точка заправки'), station] : null,
   el('label', { for: 'refuel-comment' }, 'Комментарий, если нужен'), comment,
   error);
   show(
     topBar(() => { screen = 'main'; render(); }),
     page('solo', el('h1', null, 'Дозаправка газом'), form),
-    stations.length ? dock(true, el('button', { class: 'main', type: 'submit', form: 'refuel-form', id: 'save-refuel' }, icon('check'), 'Записать дозаправку')) : null);
+    dock(true, el('button', { class: 'main', type: 'submit', form: 'refuel-form', id: 'save-refuel' }, icon('check'), 'Записать дозаправку')));
 }
 
 function deleteUnload(u) {
@@ -811,21 +847,22 @@ function numberPad(input, quick) {
       key(',', (v) => (v.includes(',') || v.includes('.') ? v : (v || '0') + ',')), digit('0'), key('⌫', (v) => v.slice(0, -1), 'erase')));
 }
 // ---- фото пломбы: сжимаем на телефоне до 1280 px, JPEG — уходит вместе с выгрузкой
-function photoField(onChange) {
+function photoField(onChange, opt) {
+  const o = Object.assign({ id: 'seal-photo', what: 'пломбы', button: 'Сфотографировать пломбу' }, opt || {});
   let current = '';
   const preview = el('div', { class: 'photo-preview', hidden: true });
-  const file = el('input', { type: 'file', id: 'seal-photo-file', accept: 'image/*', capture: 'environment', hidden: true,
+  const file = el('input', { type: 'file', id: o.id + '-file', accept: 'image/*', capture: 'environment', hidden: true,
     onchange: async () => {
       const f = file.files && file.files[0];
       if (!f) return;
       try { current = await shrinkPhoto(f); } catch (e) { toast('Не удалось открыть фото'); return; }
       onChange(current);
       preview.hidden = false;
-      preview.replaceChildren(el('img', { src: current, alt: 'Фото пломбы' }),
-        el('button', { type: 'button', class: 'small quiet', id: 'seal-photo-remove', onclick: () => { current = ''; onChange(''); preview.hidden = true; file.value = ''; } }, 'Убрать фото'));
+      preview.replaceChildren(el('img', { src: current, alt: 'Фото ' + o.what }),
+        el('button', { type: 'button', class: 'small quiet', id: o.id + '-remove', onclick: () => { current = ''; onChange(''); preview.hidden = true; file.value = ''; } }, 'Убрать фото'));
     } });
   return el('div', { class: 'photo-field' }, file,
-    el('button', { type: 'button', id: 'seal-photo', onclick: () => file.click() }, icon('camera'), 'Сфотографировать пломбу'), preview);
+    el('button', { type: 'button', id: o.id, onclick: () => file.click() }, icon('camera'), o.button), preview);
 }
 function shrinkPhoto(fileObj) {
   return new Promise((resolve, reject) => {
@@ -864,7 +901,7 @@ function renderUnloadForm() {
   const newWrap = el('div', { hidden: true }, el('label', { for: 'client-new' }, 'Название клиента'), newName);
   const select = el('select', {
     id: 'client',
-    onchange: () => { newWrap.hidden = select.value !== NEW; payWrap.hidden = !isPrivate(); if (!newWrap.hidden) newName.focus(); },
+    onchange: () => { newWrap.hidden = select.value !== NEW; if (!newWrap.hidden) newName.focus(); },
   },
   el('option', { value: '' }, 'Выберите клиента'),
   clients.map((c) => el('option', { value: c.id }, c.name)),
@@ -876,17 +913,25 @@ function renderUnloadForm() {
   // Пломба на ёмкости клиента и гарантийный талон — видит логист в отчёте и в заявке
   const seal = el('input', { id: 'seal', maxlength: 40, autocomplete: 'off', autocapitalize: 'characters' });
   const warranty = el('input', { type: 'checkbox', id: 'warranty' });
-  // Частное лицо платит на месте: водитель отмечает, получил ли оплату
-  let paid = null;
-  const payButtons = [
-    el('button', { type: 'button', id: 'paid-yes', onclick: () => setPaid(true) }, 'Оплатил'),
-    el('button', { type: 'button', id: 'paid-no', onclick: () => setPaid(false) }, 'Не оплатил')];
-  function setPaid(value) {
-    paid = value;
-    payButtons[0].className = value ? 'on-choice' : '';
-    payButtons[1].className = value ? '' : 'on-choice';
-  }
-  const payWrap = el('div', { id: 'pay', hidden: true }, el('label', null, 'Оплата'), el('div', { class: 'twin' }, payButtons));
+  // Цена за литр и как клиент оплатил: наличные / карта — деньги получены, по счёту — юрлицу, не оплатил — уведомление логисту
+  const price = el('input', { id: 'unload-price', inputmode: 'decimal', autocomplete: 'off', placeholder: 'например, 32,50' });
+  const sum = el('div', { class: 'hint', id: 'unload-sum' });
+  const recount = () => {
+    const l = Number(amount.value.replace(',', '.')), p = Number(price.value.replace(',', '.'));
+    sum.textContent = l > 0 && p > 0 ? 'Сумма: ' + fmt(Math.round(l * p * 100) / 100) + ' ₽' : '';
+  };
+  price.addEventListener('input', () => { recount(); error.textContent = ''; });
+  amount.addEventListener('input', recount);
+  const PAY = [['cash', 'Наличные'], ['card', 'Карта / перевод'], ['invoice', 'По счёту (безнал)'], ['unpaid', 'Не оплатил']];
+  let pay = '';
+  const payBox = el('div', { class: 'pay-pick', id: 'unload-pay', role: 'group', 'aria-label': 'Форма оплаты' },
+    PAY.map(([id, label]) => el('button', { type: 'button', id: 'pay-' + id, 'data-pay': id, 'aria-pressed': 'false', onclick: () => {
+      pay = id;
+      error.textContent = '';
+      payBox.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.pay === pay)));
+    } }, label)));
+  const payWrap = el('div', { id: 'pay' }, el('label', { for: 'unload-price' }, 'Цена за литр, ₽'), price, sum,
+    el('label', null, 'Форма оплаты'), payBox);
   const isPrivate = () => {
     if (order) return !!order.private;
     if (select.value === NEW) return true;
@@ -903,7 +948,11 @@ function renderUnloadForm() {
     };
     if (clientId) op.client_id = clientId; else op.client_name = label;
     if (order) op.order_id = order.id;
-    if (isPrivate() && paid !== null) op.paid = paid;
+    const cost = Number(price.value.replace(',', '.').trim());
+    if (cost > 0) op.price = Math.round(cost * 100) / 100;
+    if (pay) op.pay = pay;
+    if (pay === 'cash' || pay === 'card') op.paid = true;
+    else if (pay === 'unpaid') op.paid = false;
     enqueue(op);
     orderForUnload = null;
     selectedDate = op.day;
@@ -934,7 +983,10 @@ function renderUnloadForm() {
       const value = Number(amount.value.replace(',', '.').trim());
       if (!Number.isFinite(value) || value <= 0) { error.textContent = 'Укажите, сколько литров слили.'; return; }
       if (value > 200000) { error.textContent = 'Слишком большое значение: не больше 200 000 л.'; return; }
-      if (isPrivate() && paid === null && (order || select.value !== NEW)) { error.textContent = 'Отметьте, оплатил ли клиент.'; return; }
+      if (isPrivate() && !pay && (order || select.value !== NEW)) { error.textContent = 'Отметьте форму оплаты: оплатил ли клиент.'; return; }
+      const cost = Number(price.value.replace(',', '.').trim());
+      if (price.value.trim() && (!Number.isFinite(cost) || cost <= 0 || cost > 1000)) { error.textContent = 'Цена за литр: число от 0 до 1000 ₽.'; return; }
+      if ((pay === 'cash' || pay === 'card') && !(cost > 0)) { error.textContent = 'Укажите цену за литр, ₽ — клиент заплатил на месте.'; return; }
       const rounded = Math.round(value * 100) / 100;
       const limit = left !== null ? left : tank;
       if (limit !== null && rounded > limit) {
@@ -956,11 +1008,15 @@ function renderUnloadForm() {
   el('label', { class: 'check-row', for: 'warranty' }, warranty, el('span', null, 'Гарантийный талон выдан')),
   el('label', { for: 'comment' }, 'Комментарий, если нужен'), comment,
   error);
-  payWrap.hidden = !isPrivate();
+  recount();
   show(
     topBar(() => { screen = 'main'; render(); }),
     page('solo', el('h1', null, order ? 'Выгрузка по заказу' : 'Новая выгрузка'), form),
-    dock(true, el('button', { class: 'main', type: 'submit', form: 'unload-form', id: 'save-unload' }, icon('check'), 'Записать выгрузку')));
+    dock(true, order
+      ? el('div', { class: 'dock-row done-row' },
+        el('button', { class: 'main', type: 'submit', form: 'unload-form', id: 'save-unload' }, icon('check'), 'Заказ выполнен'),
+        el('button', { type: 'button', id: 'unload-failed', class: 'quiet bad-btn', onclick: () => failOrder(order) }, 'Не получилось'))
+      : el('button', { class: 'main', type: 'submit', form: 'unload-form', id: 'save-unload' }, icon('check'), 'Записать выгрузку')));
 }
 
 // ----- оформление: светлое, тёмное, для яркого солнца (выбор хранится в телефоне)

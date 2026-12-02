@@ -448,7 +448,7 @@ def test_driver_app_and_logist_cabinet_in_browser(env):
         store_shot("3-vygruzka.png")
         page.click("#save-unload")
         expect(page.locator("#unload-error")).to_contain_text("оплатил ли клиент")
-        page.click("#paid-no")
+        page.click("#pay-unpaid")
         page.click("#save-unload")
         page.click("#dialog-yes")       # больше остатка по весам: подтверждаем
         expect(page.locator("#orders")).to_have_count(0)
@@ -1466,7 +1466,7 @@ def test_lpg_percent_at_unload_and_refuels(env):
     weigh(ctx, public, token, "departure", 40800, t0)
     assert refuel("f1", 5000, t0 + timedelta(hours=1), comment="долили до 85 %")["ok"]
     assert refuel("f1", 5000, t0 + timedelta(hours=1))["ok"]                       # повтор не задваивает
-    assert "точку" in refuel("f3", 10, now, station="нет такой")["error"]
+    assert "Точка заправки не найдена" in refuel("f3", 10, now, station_id=99999)["error"]      # точка по желанию, но своя
     assert "больше нуля" in refuel("f4", 0, now)["error"]
     weigh(ctx, public, token, "arrival", 20000, t0 + timedelta(hours=3))
     leg = [g for g in call(public, "/api/logist/legs?from=" + (now - timedelta(days=1)).strftime("%Y-%m-%d") + f"&to={day}",
@@ -1480,7 +1480,9 @@ def test_lpg_percent_at_unload_and_refuels(env):
     code, raw = call(public, f"/api/logist/report.xlsx?from={day}&to={day}", token=logist, raw=True)
     from openpyxl import load_workbook
     wb = load_workbook(io.BytesIO(raw))
-    assert [c.value for c in wb["Дозаправки газом"][1]] == ["Дата и время", "Водитель", "Машина", "Точка заправки", "Газа, л", "Комментарий"]
+    assert [c.value for c in wb["Дозаправки газом"][1]] == ["Дата и время", "Водитель", "Машина", "Точка заправки", "Газа, л",
+                                                         "Накладная", "Комментарий"]
+    assert [c.value for c in wb["Выгрузки"][1]][6:9] == ["Цена за литр, ₽", "Сумма, ₽", "Форма оплаты"]
     assert "Долито в пути, л" in [c.value for c in wb["Сверка с весами"][1]]
     assert [c.value for c in wb["Выгрузки"][1]][-1] == "СУГ в цистерне после выгрузки, %"
     assert call(public, "/api/logist/refuels/f5", "DELETE", token=logist)[0] == 200
@@ -1506,7 +1508,18 @@ def test_lpg_percent_at_unload_and_refuels(env):
         page.click("#new-refuel")
         page.select_option("#station", label="АГЗС Газпром, Минское ш. 45 км")
         page.fill("#refuel-liters", "3500")
-        page.screenshot(path=SHOTS / "app-refuel.png")
+        page.click("#save-refuel")                                   # без фото накладной не записывается
+        expect(page.locator("#refuel-error")).to_contain_text("накладную")
+        shot = page.evaluate("""() => { const c = document.createElement('canvas'); c.width = 320; c.height = 200;
+            const g = c.getContext('2d'); g.fillStyle = '#eee'; g.fillRect(0, 0, 320, 200); g.fillStyle = '#000'; g.font = '30px sans-serif';
+            g.fillText('ТТН 0042', 60, 110); return c.toDataURL('image/jpeg', 0.9); }""")
+        import base64
+        import tempfile
+        waybill = Path(tempfile.mkdtemp()) / "nakladnaya.jpg"
+        waybill.write_bytes(base64.b64decode(shot.split(",", 1)[1]))
+        page.set_input_files("#doc-photo-file", str(waybill))
+        expect(page.locator(".photo-preview img")).to_be_visible()
+        page.screenshot(path=SHOTS / "app-refuel.png", full_page=True)
         page.click("#save-refuel")
         expect(page.locator(".toast")).to_contain_text("Дозаправка записана")
         page.click("#tab-day")
@@ -1526,10 +1539,19 @@ def test_lpg_percent_at_unload_and_refuels(env):
         expect(desk.locator("#rf-total")).not_to_have_text("0")
         expect(desk.locator("#stations .st-item")).to_have_count(2)
         expect(desk.locator("#refuels")).to_contain_text("3\xa0500")
+        expect(desk.locator("#refuels a.seal-photo")).to_have_text("фото накладной")
+        rid = ctx.db.q("SELECT id FROM refuels WHERE liters=3500")[0]["id"]
+        link = desk.locator("#refuels a.seal-photo").get_attribute("href")
+        assert desk.request.get(public + link).status == 200                    # фото открывается по ссылке из кабинета
         desk.screenshot(path=SHOTS / "refuels.png", full_page=True)
         browser.close()
     assert errors == []
-    assert ctx.db.q("SELECT liters, station FROM refuels WHERE liters=3500")[0]["station"] == "АГЗС Газпром, Минское ш. 45 км"
+    for _ in range(100):
+        row = ctx.db.q("SELECT liters, station, doc_photo FROM refuels WHERE liters=3500")
+        if row and row[0]["doc_photo"]:
+            break
+        time.sleep(0.05)
+    assert row[0]["station"] == "АГЗС Газпром, Минское ш. 45 км" and row[0]["doc_photo"].startswith("waybills/")
 
 
 def test_gas_stock_on_bases(env):

@@ -87,6 +87,16 @@ public class MainActivity extends Activity {
          */
         @JavascriptInterface
         public void route(String app, String points, String text) {
+            routeFrom(app, "", points, text);
+        }
+
+        /**
+         * То же, но с точкой старта — где водитель сейчас по GPS (без неё Яндекс Карты иногда не строят маршрут).
+         * Адрес без координат Карты маршрутом не строят: открываем поиск по адресу, водитель жмёт «Маршрут».
+         */
+        @JavascriptInterface
+        public void routeFrom(String app, String from, String points, String text) {
+            String start = from != null && from.matches(POINT) ? from : "";
             boolean hasPoints = points != null && points.matches(POINTS);
             String address = text == null ? "" : text.trim();
             if (!hasPoints && (address.isEmpty() || address.length() > 300)) {
@@ -111,7 +121,7 @@ public class MainActivity extends Activity {
                     return;
                 }
             }
-            String query = hasPoints ? "?rtext=~" + points + "&rtt=auto" : "?rtext=~" + Uri.encode(address) + "&rtt=auto";
+            String query = hasPoints ? "?rtext=" + start + "~" + points + "&rtt=auto" : "?text=" + Uri.encode(address);
             if (start(new Intent(Intent.ACTION_VIEW, Uri.parse("yandexmaps://maps.yandex.ru/" + query))
                     .setPackage("ru.yandex.yandexmaps"))) {
                 return;
@@ -159,6 +169,8 @@ public class MainActivity extends Activity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setGeolocationEnabled(true);
+        // Крупный шрифт в настройках планшета/телефона: увеличиваем, но не больше чем на 30 % — иначе кнопки не помещаются
+        settings.setTextZoom(Math.min(130, Math.round(getResources().getConfiguration().fontScale * 100)));
         webView.addJavascriptInterface(new Bridge(), "Android");
         webView.setWebChromeClient(new WebChromeClient() {
             /** Фото пломбы: камера (Android 10+) или галерея. */

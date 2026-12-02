@@ -520,7 +520,8 @@ def test_driver_colors_seal_and_warranty(env):
         if page.locator("#vehicle-done").count():
             page.click("#vehicle-done")
         page.locator("#orders article", has_text="Новая Москва").locator("button.order-done").click()
-        page.click("#paid-yes")
+        page.click("#pay-cash")
+        page.fill("#unload-price", "32,5")
         page.fill("#seal", "ГП 004512")
         page.check("#warranty")
         page.screenshot(path=SHOTS / "app-seal.png")
@@ -528,13 +529,13 @@ def test_driver_colors_seal_and_warranty(env):
         expect(page.locator(".toast")).to_contain_text("Выгрузка записана")
 
         def stored():
-            rows = ctx.db.q("SELECT seal, warranty, liters FROM unloads")
+            rows = ctx.db.q("SELECT seal, warranty, liters, price, pay, paid FROM unloads")
             return rows[0] if rows else None
         for _ in range(100):
             if stored():
                 break
             time.sleep(0.05)
-        assert dict(stored()) == {"seal": "ГП 004512", "warranty": 1, "liters": 4000.0}
+        assert dict(stored()) == {"seal": "ГП 004512", "warranty": 1, "liters": 4000.0, "price": 32.5, "pay": "cash", "paid": "yes"}
 
         # Доска логиста: строки водителей в их цветах, легенда, у выполненной — пломба и талон
         desk = browser.new_page(viewport={"width": 1366, "height": 900})
@@ -674,7 +675,8 @@ def test_new_driver_app_and_dispatcher(env, tmp_path):
         for k in ("3", "9", "8", "0"):
             page.click(f".numpad .key:text-is('{k}')")
         expect(page.locator("#liters")).to_have_value("3980")
-        page.click("#paid-yes")
+        page.click("#pay-cash")
+        page.fill("#unload-price", "32,5")
         page.fill("#seal", "ГП 7001")
         shot = page.evaluate("""() => { const c = document.createElement('canvas'); c.width = 320; c.height = 200;
             const g = c.getContext('2d'); g.fillStyle = '#c33'; g.fillRect(0, 0, 320, 200); g.fillStyle = '#fff'; g.font = '40px sans-serif';
