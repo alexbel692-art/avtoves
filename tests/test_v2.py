@@ -1839,3 +1839,51 @@ def test_logist_assigns_vehicle_to_driver(env):
     # снять назначение
     assert call(public, f"/api/logist/drivers/{did}/vehicle", "POST", {"plate": ""}, logist)[0] == 200
     assert call(public, "/api/app/me", token=token)[1]["assigned"] is None
+
+
+def test_stock_cabinet_balances_and_movement(env):
+    """Кабинет остатков и движения: только остатки на базах и газ по машинам, за всё время, без правок."""
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    assert call(public, "/api/logist/logists", "POST", {"login": "ostatki", "name": "Бухгалтерия", "password": "parol-ostatkov",
+                                                         "role": "stock"}, ctx.admin)[0] == 200
+    tok = call(public, "/api/logist/login", "POST", {"login": "ostatki", "password": "parol-ostatkov"})[1]["token"]
+    bid = call(public, "/api/logist/bases", token=logist)[1]["all"][0]["id"]
+    old = (datetime.now() - timedelta(days=70)).strftime("%Y-%m-%dT10:00")
+    assert call(public, "/api/logist/bases/moves", "POST", {"kind": "receipt", "base_id": bid, "amount": 5000, "unit": "l",
+                                                            "ts": old, "doc": "ТН-1"}, logist)[0] == 200
+    me = call(public, "/api/logist/me", token=tok)[1]
+    assert me["role"] == "stock" and me["notices"] == 0
+    # видит остатки и движение за всё время (приход два месяца назад — тоже), по месяцам
+    r = call(public, "/api/logist/bases?month=all", token=tok)[1]
+    assert any(m["doc"] == "ТН-1" for m in r["moves"]) and r["stats"]["total"]["received"] >= 5000
+    assert all(len(d["day"]) == 7 for b in r["stats"]["bases"] for d in b["days"])
+    assert call(public, "/api/logist/vehicle-gas?from=2000-01-01", token=tok)[0] == 200
+    # менять ничего нельзя, и других разделов нет
+    assert call(public, "/api/logist/bases/moves", "POST", {"kind": "receipt", "base_id": bid, "amount": 1, "unit": "l"}, tok)[0] == 403
+    for path in ("/api/logist/report", "/api/logist/notices", "/api/logist/today", "/api/logist/dashboard", "/api/logist/orders"):
+        assert call(public, path, token=tok)[0] == 403, path
+    assert call(public, "/api/logist/refs", token=tok)[1]["clients"] == []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 1366, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(public + "/logist")
+        expect(page.locator(".login-page .lg-brand h1")).to_have_text("АвтоВес")
+        page.screenshot(path=SHOTS / "login.png")
+        page.fill("#l-login", "ostatki")
+        page.fill("#l-pass", "parol-ostatkov")
+        page.click("#l-enter")
+        expect(page.locator("aside .brand small")).to_have_text("Кабинет остатков и движения")
+        expect(page.locator("nav button[data-tab]")).to_have_text(["Остатки на базах", "Газ по машинам", "Мой пароль"])
+        expect(page.locator("#base-receipt")).to_have_count(0)
+        page.click("#base-all")
+        expect(page.locator("#base-month")).to_have_text("всё время")
+        expect(page.locator("#base-moves")).to_contain_text("ТН-1")
+        page.screenshot(path=SHOTS / "stock-cabinet.png", full_page=True)
+        page.click("nav [data-tab=gascar]")
+        page.click("#gc-all")
+        expect(page.locator("#gc-all")).to_have_attribute("aria-pressed", "true")
+        browser.close()
+    assert errors == []

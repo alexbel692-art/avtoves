@@ -113,8 +113,12 @@ def loading_events(db, density: float) -> list[dict]:
 
 
 def month_stats(db, density: float, month: str) -> dict:
-    """Сколько газа прошло через каждую базу за месяц: приход, отгрузка в газовозы, отвезено клиентам."""
-    start, end = month + "-01", month + "-31T23:59:59"
+    """Сколько газа прошло через каждую базу за месяц: приход, отгрузка в газовозы, отвезено клиентам.
+    month='all' — за всё время, по месяцам вместо дней."""
+    if month == "all":
+        start, end, key = "", "9999", lambda ts: ts[:7]
+    else:
+        start, end, key = month + "-01", month + "-31T23:59:59", lambda ts: ts[:10]
     bases = {b["id"]: b["name"] for b in db.q("SELECT id, name FROM bases ORDER BY id")}
     rows: dict = {}
 
@@ -123,15 +127,15 @@ def month_stats(db, density: float, month: str) -> dict:
 
     for m in manual_moves(db, start, end):
         if m["kind"] == "receipt":
-            cell(m["base_id"], m["ts"][:10])["received"] += m["liters"]
+            cell(m["base_id"], key(m["ts"]))["received"] += m["liters"]
         elif m["kind"] == "loading":
-            cell(m["base_id"], m["ts"][:10])["loaded"] += m["liters"]
+            cell(m["base_id"], key(m["ts"]))["loaded"] += m["liters"]
     for x in scale_loadings(db, density, start, end):
-        cell(x["base_id"], x["ts"][:10])["loaded"] += x["liters"]
+        cell(x["base_id"], key(x["ts"]))["loaded"] += x["liters"]
     events = loading_events(db, density)
     for u in db.q("SELECT plate, liters, ts FROM unloads WHERE deleted IS NULL AND ts>=? AND ts<=?", (start, end)):
         src = [e for e in events if e["plate"] == u["plate"] and e["ts"] <= u["ts"]]
-        cell(src[-1]["base_id"] if src else 0, u["ts"][:10])["delivered"] += u["liters"]
+        cell(src[-1]["base_id"] if src else 0, key(u["ts"]))["delivered"] += u["liters"]
     out = []
     for base_id, days in rows.items():
         tot = {k: round(sum(d[k] for d in days.values())) for k in ("received", "loaded", "delivered")}

@@ -561,6 +561,15 @@ def build_routes(ctx, public: bool) -> list[Route]:
         u = staff(request, token)
         if u["role"] == "admin":
             raise Bad("Администратор не работает с заявками и выгрузками: войдите как логист", 403)
+        if u["role"] == "stock":
+            raise Bad("В кабинете остатков и движения этого раздела нет", 403)
+        return u
+
+    def stock_of(request: Request) -> dict:
+        """Остатки газа и его движение: логист и кабинет остатков и движения (только просмотр)."""
+        u = staff(request)
+        if u["role"] not in ("logist", "stock"):
+            raise Bad("Доступно логисту и кабинету остатков", 403)
         return u
 
     def logist_of(request: Request) -> dict:
@@ -1085,7 +1094,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
     async def logist_me(request: Request):
         u = staff(request)
         return JSONResponse({"login": u["login"], "name": u["name"], "admin": u["role"] == "admin", "role": u["role"],
-                             "notices": notice_count(own(u)) if u["role"] != "admin" else 0, "tolerance": lcfg(), "push": pusher.ready(),
+                             "notices": notice_count(own(u)) if u["role"] not in ("admin", "stock") else 0, "tolerance": lcfg(), "push": pusher.ready(),
                              "map": map_settings() if u["role"] == "logist" else None})
 
     def map_settings() -> dict:
@@ -1248,6 +1257,9 @@ def build_routes(ctx, public: bool) -> list[Route]:
         u = staff(request)
         vs = db.vehicles()
         managers = db.q("SELECT id, name, login FROM logists WHERE role='manager' AND active=1 ORDER BY name")
+        if u["role"] == "stock":                  # остатки и движение: клиенты и водители не нужны
+            return JSONResponse({"drivers": [], "clients": [], "managers": [],
+                                 "vehicles": [{"plate": v["plate"], "kind": v.get("kind") or ""} for v in vs]})
         if u["role"] == "manager":
             return JSONResponse({
                 "drivers": db.q("SELECT id, name FROM drivers ORDER BY name"),
@@ -1473,7 +1485,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         login = text(b.get("login"), "Логин", 60).casefold()
         if db.q("SELECT 1 FROM logists WHERE login=?", (login,)):
             raise Bad("Такой логин уже есть", 409)
-        role = b.get("role") if b.get("role") in ("manager", "admin") else "logist"
+        role = b.get("role") if b.get("role") in ("manager", "admin", "stock") else "logist"
         db.x("INSERT INTO logists(login,name,pass_hash,admin,role) VALUES(?,?,?,?,?)",
              (login, text(b.get("name"), "Имя", 120, False), new_password(b.get("password")), int(role == "admin"), role))
         return JSONResponse({"ok": True})
@@ -1894,7 +1906,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
     # ---- газ по машине: все операции с газом за период и остаток в цистерне после каждой
     @handler
     async def vehicle_gas_api(request: Request):
-        logist_of(request)
+        stock_of(request)
         start, end = period(request)
         cars = [v["plate"] for v in db.vehicles() if v.get("kind") != "trailer"]
         plate = norm_plate(request.query_params.get("plate") or "")[0] or (cars[0] if cars else "")
@@ -2009,8 +2021,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
     # ---- остатки газа на базах и движение газа через базы
     @handler
     async def bases_api(request: Request):
-        logist_of(request)
         if request.method == "POST":
+            logist_of(request)
             b = await body(request)
             name = text(b.get("name"), "Название базы", 60)
             bid = b.get("id")
@@ -2037,14 +2049,17 @@ def build_routes(ctx, public: bool) -> list[Route]:
             elif "scale" in b:
                 db.x("UPDATE bases SET scale=0 WHERE id=?", (bid,))
             return JSONResponse({"ok": True, "id": bid})
+        stock_of(request)
         month = request.query_params.get("month") or datetime.now().strftime("%Y-%m")
-        if not re.fullmatch(r"\d{4}-\d{2}", month):
+        if month != "all" and not re.fullmatch(r"\d{4}-\d{2}", month):
             raise Bad("Некорректный месяц")
         dens = density()
-        moves = gas_bases.manual_moves(db, month + "-01", month + "-31T23:59:59") + \
-            [x | {"base": next((b["name"] for b in db.q("SELECT id, name FROM bases") if b["id"] == x["base_id"]), "")}
-             for x in gas_bases.scale_loadings(db, dens, month + "-01", month + "-31T23:59:59")]
+        a, z = ("", "9999") if month == "all" else (month + "-01", month + "-31T23:59:59")
+        names = {b["id"]: b["name"] for b in db.q("SELECT id, name FROM bases")}
+        moves = gas_bases.manual_moves(db, a, z) + \
+            [x | {"base": names.get(x["base_id"], "")} for x in gas_bases.scale_loadings(db, dens, a, z)]
         moves.sort(key=lambda m: m["ts"], reverse=True)
+        moves = moves[:3000]
         return JSONResponse({"now": gas_bases.balances(db, dens), "stats": gas_bases.month_stats(db, dens, month),
                              "moves": moves, "kinds": gas_bases.KINDS, "density": dens,
                              "all": db.q("SELECT * FROM bases ORDER BY id")})
