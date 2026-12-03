@@ -1159,6 +1159,13 @@ def test_addresses_and_route_from_yandex(env):
     # Ключи и база: ключи обратно не отдаются; неверный адрес базы — понятная ошибка
     code, res = call(public, "/api/logist/routing", "POST", {"geocoder_key": "geo-key", "router_key": "route-key", "base_address": "нет такого", "mode": "truck", "has_trailer": True}, ctx.admin)
     assert code == 400 and "Адрес не найден" in res["error"]
+    # ключ Геокодера появился — координаты клиенту без них находятся сами, без пересохранения
+    for _ in range(100):
+        got = ctx.db.q("SELECT lat, lon, geo_precision FROM clients WHERE id=?", (c["id"],))[0]
+        if got["lat"] is not None:
+            break
+        time.sleep(0.05)
+    assert (got["lat"], got["lon"], got["geo_precision"]) == (45.0, 42.3, "exact")
     res = call(public, "/api/logist/routing", "POST", {"base_address": "база", "mode": "truck", "has_trailer": True}, ctx.admin)[1]
     assert (res["base_lat"], res["base_lon"], res["base_precision"]) == (45.0, 42.0, "exact")
     assert res["geocoder_key_set"] and res["router_key_set"] and "geo-key" not in json.dumps(res) and "route-key" not in json.dumps(res)

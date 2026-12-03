@@ -1658,6 +1658,30 @@ def build_routes(ctx, public: bool) -> list[Route]:
                              "km": round(total(path, dist) / 1000, 1), "minutes": round(total(path, dur) / 60),
                              "saved_minutes": round((total(before, dur) - total(path, dur)) / 60)})
 
+    def fill_coords(limit: int = 300) -> int:
+        """Ключ Геокодера появился: находим координаты клиентам и открытым заказам, у которых их нет, —
+        тогда маршрут у водителя в Яндекс Картах строится до точки, а не по тексту адреса."""
+        if not routing.settings().get("geocoder_key"):
+            return 0
+        n = 0
+        for c in db.q("SELECT id, address FROM clients WHERE active=1 AND address<>'' AND lat IS NULL "
+                      "AND geo_precision<>'manual' LIMIT ?", (limit,)):
+            g = locate("", c["address"], None)
+            if g[2] == "error":
+                db.x("UPDATE clients SET geo_precision='error', geo_text=? WHERE id=?", (g[3][:200], c["id"]))
+                continue
+            db.x("UPDATE clients SET lat=?, lon=?, geo_precision=?, geo_text=? WHERE id=?", (*g, c["id"]))
+            n += 1
+        for o in db.q("SELECT o.id, o.address FROM orders o JOIN clients c ON c.id=o.client_id WHERE o.status='new' "
+                      "AND o.lat IS NULL AND c.lat IS NULL AND o.address<>'' LIMIT ?", (limit,)):
+            g = locate("", o["address"], None)
+            if g[2] != "error":
+                db.x("UPDATE orders SET lat=?, lon=?, geo_precision=? WHERE id=?", (g[0], g[1], g[2], o["id"]))
+                n += 1
+        if n:
+            logging.getLogger("logist").info("Найдены координаты: %s адресов", n)
+        return n
+
     @handler
     async def routing_api(request: Request):
         admin_of(request)
@@ -1676,6 +1700,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 if b.get(key):
                     new[key] = text(b[key], "Ключ", 200)
             routing.save(new)
+            if b.get("geocoder_key"):            # новый ключ — ищем координаты всем, у кого их нет
+                threading.Thread(target=fill_coords, name="geocode-fill", daemon=True).start()
             address = text(b.get("base_address"), "Адрес базы", 300, False)
             coords = text(b.get("base_coords"), "Координаты базы", 60, False)
             loop = asyncio.get_running_loop()
