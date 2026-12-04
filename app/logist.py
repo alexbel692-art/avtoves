@@ -371,6 +371,28 @@ def ensure_admin(db, data_dir, reset: bool = False) -> tuple[str, str] | None:
 
 
 # ---------------------------------------------------------------- сверка с весами
+def release_after_trip(db, wid: int, plate: str):
+    """Машина вернулась на базу после рейса (взвешивание «приехал» после выезда) — назначение логиста снимается:
+    водитель и машина свободны для следующего рейса, кто на чём ездил — остаётся в отчётах."""
+    if not plate:
+        return
+    w = db.q("SELECT id, ts, kind, trip_id FROM weighings WHERE id=?", (wid,))
+    if not w or w[0]["kind"] in ("tare", "departure"):
+        return
+    w = w[0]
+    t = db.q("SELECT w1_id FROM trips WHERE id=?", (w["trip_id"],))
+    if not t or t[0]["w1_id"] != wid:          # взвешивание закрыло рейс на базе — это выезд, а не возвращение
+        return
+    for d in db.q("SELECT id, as_at FROM drivers WHERE (as_plate=? OR as_trailer=?) AND as_plate<>'' AND as_at IS NOT NULL",
+                  (plate, plate)):
+        went = db.q("SELECT 1 FROM weighings WHERE (plate=? OR trailer=?) AND id<? AND ts>=? AND "
+                    "(kind='departure' OR id IN (SELECT w2_id FROM trips WHERE w2_id IS NOT NULL)) LIMIT 1",
+                    (plate, plate, wid, str(d["as_at"])[:19]))
+        if went:
+            db.x("UPDATE drivers SET as_plate='', as_trailer='', as_at=?, as_by='рейс закрыт' WHERE id=?",
+                 (datetime.now().isoformat(timespec="milliseconds"), d["id"]))
+
+
 def legs(db, density: float, tol_pct: float, tol_l: float, date_from: str | None = None,
          date_to: str | None = None, plate: str | None = None) -> list[dict]:
     """Поездки по клиентам: от взвешивания «уехал с базы» до следующего «приехал».
@@ -454,6 +476,10 @@ def build_routes(ctx, public: bool) -> list[Route]:
         db.on_weighing = getattr(db, "on_weighing", []) + [ctx.stavtrack.on_weighing]
         threading.Thread(target=ctx.stavtrack.repair_old_fuel_quietly, name="stavtrack-repair", daemon=True).start()
     stv = ctx.stavtrack
+    release = lambda wid, plate: release_after_trip(db, wid, plate)      # noqa: E731
+    if not any(getattr(h, "__name__", "") == "release" for h in getattr(db, "on_weighing", [])):
+        release.__name__ = "release"
+        db.on_weighing = getattr(db, "on_weighing", []) + [release]
     if getattr(ctx, "routing", None) is None:
         ctx.routing = Routing(db)
     routing = ctx.routing
@@ -614,6 +640,11 @@ def build_routes(ctx, public: bool) -> list[Route]:
         last = max(w + u, key=lambda r: r["ts"]) if w or u else None
         if driver.get("as_plate") and driver.get("as_at") and (not last or last["ts"] <= driver["as_at"]):
             return driver["as_plate"], driver.get("as_trailer") or ""
+        if not driver.get("as_plate") and driver.get("as_at"):
+            # назначение снято (рейс закрыт или логист снял): машина водителя — только если он сам поехал на ней после
+            if last and last["ts"] > str(driver["as_at"])[:19]:
+                return last["plate"], last.get("trailer") or ""
+            return "", ""
         if last:
             return last["plate"], last.get("trailer") or ""
         return driver.get("plate") or "", ""
@@ -1927,12 +1958,12 @@ def build_routes(ctx, public: bool) -> list[Route]:
                         "ORDER BY 3 DESC LIMIT 1", (trailer, trailer, trailer))
             return rows[0] if rows else {}
 
-        def last_driver(plate: str) -> dict:
-            """Кто ездит на машине: кому её назначил логист, иначе кто последним взвешивался на ней."""
-            got = db.q("SELECT name AS driver FROM drivers WHERE as_plate=? AND active=1 AND as_at IS NOT NULL "
-                       "ORDER BY as_at DESC LIMIT 1", (plate,))
-            return got[0] if got else (db.q("SELECT d.name AS driver FROM weighings w JOIN drivers d ON d.id=w.driver_id "
-                                            "WHERE w.plate=? ORDER BY w.id DESC LIMIT 1", (plate,)) or [{}])[0]
+        # кто на какой машине сейчас: у водителя одна машина (назначенная или та, на которой он поехал сам)
+        on_car: dict[str, list[str]] = {}
+        for d in db.q("SELECT * FROM drivers WHERE active=1 ORDER BY name"):
+            p_, t_ = combo_of(d)
+            for x in {p_, t_} - {""}:
+                on_car.setdefault(x, []).append(d["name"])
 
         async def one(v: dict) -> dict:
             if v.get("kind") == "trailer":
@@ -1940,13 +1971,13 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 tractor = use.get("plate") or ""
                 live = await tank_state(tractor, v["plate"]) if tractor else await tank_state(v["plate"], "")
             else:
-                use = last_driver(v["plate"])
+                use = {}
                 tractor = ""
                 live = await tank_state(v["plate"], "")
             road = road_info(tractor or v["plate"])
             known = live.get("pct") is not None
             return {"plate": v["plate"], "kind": v.get("kind") or "", "model": v.get("model") or "", "tank_l": v.get("tank_l"),
-                    "tractor": tractor, "driver": use.get("driver") or "",
+                    "tractor": tractor, "driver": ", ".join(on_car.get(v["plate"], [])),
                     "pct": live.get("pct"), "liters": live.get("liters") if known else None,
                     "at": live.get("at") if known else None, "age_s": live.get("age_s"), "why": live.get("why") or "",
                     "scale_l": road["left_l"] if road else None}
@@ -1984,15 +2015,19 @@ def build_routes(ctx, public: bool) -> list[Route]:
                     raise Bad("Такого прицепа нет в справочнике")
                 if trailer == plate:
                     raise Bad("Прицеп не может совпадать с машиной")
-            # машину не даём двум водителям сразу
+            # машину и прицеп не даём двум водителям сразу
             other = db.q("SELECT name FROM drivers WHERE id<>? AND active=1 AND as_plate=? AND as_at IS NOT NULL", (did, plate))
             if other:
                 raise Bad(f"Машина {plate} уже назначена: {other[0]['name']}", 409)
+            other = db.q("SELECT name FROM drivers WHERE id<>? AND active=1 AND as_trailer=? AND as_plate<>'' "
+                         "AND as_at IS NOT NULL", (did, trailer)) if trailer else []
+            if other:
+                raise Bad(f"Прицеп {trailer} уже назначен: {other[0]['name']}", 409)
         else:
             trailer = ""
         now = datetime.now().isoformat(timespec="milliseconds")      # повторное назначение в ту же секунду — тоже новое
         db.x("UPDATE drivers SET as_plate=?, as_trailer=?, as_at=?, as_by=? WHERE id=?",
-             (plate, trailer, now if plate else None, u.get("name") or u["login"], did))
+             (plate, trailer, now, u.get("name") or u["login"], did))      # без машины — снято сейчас
         if plate:
             push(did, "Вам назначена машина", plate + (f" + прицеп {trailer}" if trailer else ""))
         return JSONResponse({"ok": True, "plate": plate, "trailer": trailer})

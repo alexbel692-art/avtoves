@@ -1841,6 +1841,37 @@ def test_logist_assigns_vehicle_to_driver(env):
     assert call(public, "/api/app/me", token=token)[1]["assigned"] is None
 
 
+def test_assignment_released_after_trip(env):
+    """Один водитель — одна машина; вернулась машина на базу после рейса — назначение снимается, остаётся в отчётах."""
+    ctx, local, public, logist = env
+    ctx.db.save_vehicle({"plate": "М222ММ77", "kind": "", "tank_l": 12000})
+    ctx.db.save_vehicle({"plate": "М333ММ77", "kind": "", "tank_l": 12000})
+    token = driver_token(public)
+    me = call(public, "/api/app/me", token=token)[1]["driver"]
+    drv = ctx.db.q("SELECT * FROM drivers WHERE id=?", (me["id"],))[0]
+    # водитель раньше взвешивался на другой машине — в «Газовозах» он только на назначенной
+    ctx.db.add_weighing("М333ММ77", None, 20000, None, False, "", 24, kind="arrival", driver=drv)
+    ctx.db.add_weighing("М333ММ77", None, 26000, None, False, "", 24, kind="departure", driver=drv)
+    import time as _t
+    _t.sleep(1.1)
+    assert call(public, f"/api/logist/drivers/{me['id']}/vehicle", "POST", {"plate": "М222ММ77"}, logist)[0] == 200
+    names = lambda: {t["plate"]: t["driver"] for t in call(public, "/api/logist/fleet-gas", token=logist)[1]["trucks"]}  # noqa: E731
+    assert names()["М222ММ77"] == drv["name"] and names()["М333ММ77"] == ""
+    # приехал на налив, уехал к клиентам — назначение держится
+    _t.sleep(1.1)
+    ctx.db.add_weighing("М222ММ77", None, 14000, None, False, "", 24, kind="arrival", driver=drv)
+    ctx.db.add_weighing("М222ММ77", None, 20000, None, False, "", 24, kind="departure", driver=drv)
+    assert call(public, "/api/app/me", token=token)[1]["assigned"]["plate"] == "М222ММ77"
+    # вернулся на базу — рейс закрыт, назначение снято, водитель и машина свободны
+    _t.sleep(1.1)
+    ctx.db.add_weighing("М222ММ77", None, 14500, None, False, "", 24, kind="arrival", driver=drv)
+    me2 = call(public, "/api/app/me", token=token)[1]
+    assert me2["assigned"] is None
+    assert names()["М222ММ77"] == ""
+    # в отчётах водитель остался
+    assert ctx.db.q("SELECT COUNT(*) AS n FROM weighings WHERE plate='М222ММ77' AND driver_id=?", (me["id"],))[0]["n"] == 3
+
+
 def test_stock_cabinet_balances_and_movement(env):
     """Кабинет остатков и движения: только остатки на базах и газ по машинам, за всё время, без правок."""
     from playwright.sync_api import expect, sync_playwright
