@@ -125,6 +125,13 @@ button.tile:hover { border-color:var(--accent); }
 .split-legend small { text-align:right; }
 .pay-line { margin:14px 0 0; padding-top:10px; border-top:1px solid var(--line); font-size:14px; }
 .dash .wide { grid-column:1 / -1; }
+.fleet-block { margin:6px 0 18px; }
+.fleet-block .card-h { margin-bottom:12px; align-items:center; } .fleet-block .card-h h2 { display:flex; align-items:center; gap:8px; font-size:20px; }
+.fleet-sum { display:flex; gap:18px; align-items:center; flex-wrap:wrap; color:var(--muted); font-size:14px; } .fleet-sum b { color:var(--ink); font-size:16px; }
+.fleet-sum button svg.bi { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:2.2; vertical-align:-3px; margin-right:6px; }
+.tanks.trucks { grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); }
+.truck-card .tk { max-width:250px; } .truck-card .tk text { font-size:38px; }
+.truck-card .tag-k { font-size:12px; color:var(--muted); font-weight:600; }
 .month-pick { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .month-pick #base-all[aria-pressed="true"], .gc-all[aria-pressed="true"] { background:var(--accent); color:#fff; border-color:var(--accent); }
 /* ---- общие: поле даты, справка, дозаправки, взвешивания */
@@ -1414,7 +1421,7 @@ function navIcon(id, cls) {
 const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
 // ёмкость (газгольдер) с уровнем газа: красный до 30 %, голубой 30–70 %, зелёный от 70 %
 const LEVEL = (p) => (p === null || p === undefined ? '#5b6f8c' : p < 30 ? '#ff4d5e' : p < 70 ? '#22d3ee' : '#2fd27a');
-function tankSvg(pct, label) {
+function tankSvg(pct, label, emptyText) {
   const NS = 'http://www.w3.org/2000/svg';
   const id = 'tk' + Math.random().toString(36).slice(2, 8);
   const known = pct !== null && pct !== undefined;
@@ -1465,7 +1472,7 @@ function tankSvg(pct, label) {
   for (let y = 26; y < 160; y += 11) ladder += `M230 ${y}H246`;
   svgEl.append(mk('path', { ...metal, d: ladder, 'stroke-width': 2 }));
   svgEl.append(mk('text', known ? { x: 160, y: 113, 'text-anchor': 'middle' } : { x: 160, y: 104, 'text-anchor': 'middle', class: 'nocap' },
-    [document.createTextNode(known ? fmt(Math.round(pct)) + '%' : 'нет объёма')]));
+    [document.createTextNode(known ? fmt(Math.round(pct)) + '%' : (emptyText || 'нет объёма'))]));
   return svgEl;
 }
 function sparkline(values, color) {
@@ -2205,7 +2212,8 @@ async function renderStavtrack() {
 let baseMonth = today.slice(0, 7);
 let baseTimer = null;
 async function renderBases() {
-  const r = await api('/api/logist/bases?month=' + baseMonth);
+  const [r, fleet] = await Promise.all([api('/api/logist/bases?month=' + baseMonth),
+    api('/api/logist/fleet-gas').catch(() => ({ trucks: [], sensor: false, total_l: 0, capacity_l: 0 }))]);
   clearTimeout(baseTimer);
   baseTimer = setTimeout(() => { if (tab === 'bases' && !dlg.open) render(); }, 60000);   // остатки обновляются сами
   const L = (v) => fmt(Math.round(v)) + ' л';
@@ -2265,6 +2273,7 @@ async function renderBases() {
         sub: b.count_ts ? `замер ${when(b.count_ts)}: ${L(b.count_l)}; приход +${L(b.received_l)}, отгружено −${L(b.loaded_l)}` + (b.adjust_l ? `, поправки ${b.adjust_l > 0 ? '+' : ''}${L(b.adjust_l)}` : '')
           : 'Нет остатка по замеру — внесите его, от него идёт счёт' })),
       tankCard(r.now, { total: true, name: 'Всего на базах', sub: 'обновлено ' + when(r.now.at) + ', само раз в минуту' })),
+    fleetBlock(fleet, r.now.total),
     el('div', { class: 'cards2' },
       el('div', { class: 'card' },
         el('div', { class: 'card-h' }, el('h2', null, allTime ? 'Через базы за всё время' : 'Через базы за месяц'),
@@ -2290,6 +2299,38 @@ async function renderBases() {
             el('td', null, canEdit && m.source === 'manual' ? el('button', { onclick: () => confirmBox(`Удалить запись: ${r.kinds[m.kind]}, ${m.base}, ${fmt(m.liters)} л?`, 'Удалить', () => api('/api/logist/bases/moves/' + m.id, 'DELETE')) }, 'Удалить') : null))))))
           : el('p', { class: 'empty' }, 'Записей нет.'))),
     gasLegend());
+}
+
+// газовозы: сколько газа в каждой цистерне сейчас — по датчику СУГ (% × объём цистерны), иначе по весам
+function editTruck(t) {
+  form(t ? 'Газовоз ' + t.plate : 'Новый газовоз', [
+    { name: 'plate', label: 'Госномер машины или прицепа-цистерны', value: t ? t.plate : '', maxlength: 20 },
+    { name: 'kind', label: 'Что это', value: t ? t.kind : '', options: [{ value: '', label: 'Машина с цистерной (одиночка)' }, { value: 'trailer', label: 'Прицеп / полуприцеп-цистерна' }] },
+    { name: 'tank_l', label: 'Объём цистерны, литров', value: t ? String(t.tank_l) : '', inputmode: 'numeric' },
+    { name: 'model', label: 'Марка, если нужно', value: t ? t.model : '', maxlength: 80 },
+  ], t ? 'Сохранить' : 'Добавить газовоз', (v) => api('/api/logist/fleet-gas', 'POST', v));
+}
+function fleetBlock(fleet, basesTotal) {
+  const card = (t) => {
+    const liters = t.liters !== null ? t.liters : t.scale_l;
+    const src = t.liters !== null ? `датчик СУГ ${fmt(t.pct)} %` + (t.at ? ' · ' + when(t.at).slice(11) : '')
+      : t.scale_l !== null ? 'по весам (датчика нет)' : (fleet.sensor ? 'нет данных датчика' : 'Ставтрэк не подключён');
+    return el('div', { class: 'tank-card truck-card', 'data-truck': t.plate },
+      el('div', { class: 'tn' }, el('span', null, t.plate), el('span', { class: 'tag-k' }, t.kind === 'trailer' ? 'прицеп' : 'газовоз')),
+      tankSvg(t.liters !== null ? t.pct : (t.scale_l !== null && t.tank_l ? t.scale_l / t.tank_l * 100 : null), null, 'нет данных'),
+      el('div', { class: 'amt' }, el('span', { class: 'v' }, liters === null ? '—' : fmt(liters) + ' л'), ' из ' + fmt(t.tank_l) + ' л'),
+      el('div', { class: 's' }, src),
+      t.tractor || t.driver ? el('div', { class: 's' }, [t.tractor ? 'с тягачом ' + t.tractor : '', t.driver].filter(Boolean).join(' · ')) : null,
+      t.liters !== null && t.scale_l !== null ? el('div', { class: 's' }, 'по весам: ' + fmt(t.scale_l) + ' л') : null,
+      el('button', { class: 'setcap', onclick: () => editTruck(t) }, 'Изменить'));
+  };
+  return el('section', { class: 'fleet-block', id: 'fleet-gas' },
+    el('div', { class: 'card-h' }, el('h2', null, navIcon('truck', 'hi'), 'Газовозы'),
+      el('div', { class: 'fleet-sum' }, el('span', null, 'в газовозах ', el('b', { id: 'fleet-total' }, fmt(fleet.total_l) + ' л'), ' из ' + fmt(fleet.capacity_l) + ' л'),
+        el('span', null, 'всего газа: ', el('b', { id: 'gas-all' }, fmt((basesTotal || 0) + (fleet.total_l || 0)) + ' л'), ' (базы + газовозы)'),
+        el('button', { class: 'primary', id: 'add-truck', onclick: () => editTruck(null) }, navIcon('plus', 'bi'), 'Добавить газовоз'))),
+    fleet.trucks.length ? el('div', { class: 'tanks trucks' }, fleet.trucks.map(card))
+      : el('p', { class: 'empty' }, 'Газовозов с указанным объёмом цистерны пока нет. Нажмите «Добавить газовоз».'));
 }
 
 // легенда цветов уровня газа в ёмкостях

@@ -1887,3 +1887,52 @@ def test_stock_cabinet_balances_and_movement(env):
         expect(page.locator("#gc-all")).to_have_attribute("aria-pressed", "true")
         browser.close()
     assert errors == []
+
+
+def test_fleet_gas_on_bases_page(env):
+    """«Остатки на базах» → «Газовозы»: газ в каждой цистерне по датчику СУГ × объём цистерны; новый газовоз."""
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    fake = FakeWiaFleet()
+    call(public, "/api/logist/stavtrack", "POST", {"enabled": True, "url": fake.url, "email": "ves@example.ru", "password": "st-parol",
+                                                   "fuel_density": "0,84", "max_age_min": 15}, ctx.admin)
+    ctx.db.save_vehicle({"plate": "Т100АА26", "kind": "tractor"})
+    ctx.db.save_vehicle({"plate": "АВ123477", "kind": "trailer", "tank_l": 45000})
+    did = call(public, "/api/app/me", token=driver_token(public))[1]["driver"]["id"]
+    assert call(public, f"/api/logist/drivers/{did}/vehicle", "POST", {"plate": "Т100АА26", "trailer": "АВ123477"}, logist)[0] == 200
+    # новый газовоз — одиночка с цистерной 12 000 л
+    assert call(public, "/api/logist/fleet-gas", "POST", {"plate": "м555мм77", "kind": "", "tank_l": "12 000"}, logist)[0] == 200
+    assert "тягач" in call(public, "/api/logist/fleet-gas", "POST", {"plate": "Т100АА26", "tank_l": 1000}, logist)[1]["error"]
+    assert "100 000" in call(public, "/api/logist/fleet-gas", "POST", {"plate": "М555ММ77", "tank_l": 0}, logist)[1]["error"]
+    r = call(public, "/api/logist/fleet-gas", token=logist)[1]
+    trucks = {t["plate"]: t for t in r["trucks"]}
+    assert {"АВ123477", "М555ММ77"} <= set(trucks) and "Т100АА26" not in trucks   # тягач без цистерны в списке не нужен
+    t = trucks["АВ123477"]
+    assert (t["tractor"], t["pct"], t["liters"], t["tank_l"]) == ("Т100АА26", 63.5, 28575, 45000)
+    assert trucks["М555ММ77"]["liters"] is None and trucks["М555ММ77"]["tank_l"] == 12000
+    assert r["total_l"] == sum(x["liters"] if x["liters"] is not None else (x["scale_l"] or 0) for x in r["trucks"])
+    assert r["capacity_l"] == sum(x["tank_l"] for x in r["trucks"])
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 1366, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(public + "/logist#bases")
+        page.fill("#l-login", "olga")
+        page.fill("#l-pass", "parol-logista")
+        page.click("#l-enter")
+        page.click("nav [data-tab=bases]")
+        card = page.locator("[data-truck='АВ123477']")
+        expect(card).to_contain_text("28\xa0575 л")
+        expect(card).to_contain_text("с тягачом Т100АА26")
+        expect(page.locator("#fleet-total")).to_have_text(f"{r['total_l']:,} л".replace(",", "\xa0"))
+        page.click("#add-truck")
+        page.fill("dialog input[name=plate]", "Р777РР77")
+        page.select_option("dialog select[name=kind]", "trailer")
+        page.fill("dialog input[name=tank_l]", "30000")
+        page.click("dialog button[type=submit]")
+        expect(page.locator("[data-truck='Р777РР77']")).to_contain_text("из 30\xa0000 л")
+        page.locator("#fleet-gas").screenshot(path=SHOTS / "fleet-gas.png")
+        browser.close()
+    assert errors == []
+    fake.server.should_exit = True

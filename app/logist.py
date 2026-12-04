@@ -1863,6 +1863,62 @@ def build_routes(ctx, public: bool) -> list[Route]:
                              "unloaded": round(sum(e.get("liters", 0) for e in ev if e["kind"] == "unload"), 2),
                              "refueled": round(sum(e.get("liters", 0) for e in ev if e["kind"] == "refuel"), 2)})
 
+    # ---- газовозы: сколько газа в каждой цистерне сейчас (датчик СУГ × объём цистерны) и по весам
+    @handler
+    async def fleet_gas_api(request: Request):
+        stock_of(request)
+        if request.method == "POST":
+            b = await body(request)
+            plate = norm_plate(str(b.get("plate") or ""))[0]
+            if len(plate) < 6:
+                raise Bad("Укажите госномер")
+            kind = b.get("kind") if b.get("kind") in ("", "trailer") else ""
+            try:
+                raw = b.get("tank_l")
+                tank = float(str("" if raw is None else raw).replace(",", ".").replace(" ", "").replace("\xa0", ""))
+            except ValueError as exc:
+                raise Bad("Объём цистерны: укажите литры") from exc
+            if not 100 <= tank <= 100000:
+                raise Bad("Объём цистерны: от 100 до 100 000 л")
+            veh = db.vehicle(plate) or {"plate": plate}
+            if veh.get("kind") == "tractor" and kind == "":
+                raise Bad("Это тягач: газ у него в прицепе — добавьте прицеп-цистерну")
+            veh.update({"kind": kind, "tank_l": round(tank),
+                        "model": text(b.get("model"), "Марка", 80, False) or veh.get("model") or ""})
+            db.save_vehicle(veh)
+            return JSONResponse({"ok": True, "plate": plate})
+        tanks = [v for v in db.vehicles() if v.get("tank_l") and not v.get("blocked")]
+
+        def last_use(trailer: str) -> dict:
+            """С каким тягачом и водителем прицеп был последний раз (назначение логиста, взвешивание, выгрузка)."""
+            rows = db.q("SELECT name AS driver, as_plate AS plate, as_at AS ts FROM drivers WHERE as_trailer=? AND as_at IS NOT NULL "
+                        "UNION ALL SELECT d.name, w.plate, w.ts FROM weighings w LEFT JOIN drivers d ON d.id=w.driver_id WHERE w.trailer=? "
+                        "UNION ALL SELECT driver, plate, ts FROM unloads WHERE trailer=? AND deleted IS NULL "
+                        "ORDER BY 3 DESC LIMIT 1", (trailer, trailer, trailer))
+            return rows[0] if rows else {}
+
+        async def one(v: dict) -> dict:
+            if v.get("kind") == "trailer":
+                use = last_use(v["plate"])
+                tractor = use.get("plate") or ""
+                live = await tank_live(tractor, v["plate"]) if tractor else await tank_live(v["plate"], "")
+            else:
+                use = (db.q("SELECT d.name AS driver FROM weighings w LEFT JOIN drivers d ON d.id=w.driver_id WHERE w.plate=? "
+                            "ORDER BY w.id DESC LIMIT 1", (v["plate"],)) or [{}])[0]
+                tractor = ""
+                live = await tank_live(v["plate"], "")
+            road = road_info(tractor or v["plate"])
+            return {"plate": v["plate"], "kind": v.get("kind") or "", "model": v.get("model") or "", "tank_l": v["tank_l"],
+                    "tractor": tractor, "driver": use.get("driver") or "",
+                    "pct": live["pct"] if live else None, "liters": live["liters"] if live else None,
+                    "at": live["at"] if live else None, "scale_l": road["left_l"] if road else None}
+        rows = list(await asyncio.gather(*(one(v) for v in tanks)))
+        rows.sort(key=lambda r: r["plate"])
+        known = [r["liters"] if r["liters"] is not None else r["scale_l"] for r in rows]
+        return JSONResponse({"trucks": rows, "sensor": stv.ready(),
+                             "total_l": round(sum(x for x in known if x is not None)),
+                             "capacity_l": round(sum(r["tank_l"] for r in rows))})
+
     # ---- логист назначает водителю машину и прицеп: приложение водителя переключается на них само
     @handler
     async def driver_vehicle_api(request: Request):
@@ -2739,6 +2795,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/stations", stations_api, methods=["GET", "POST"]),
         Route("/api/logist/bases", bases_api, methods=["GET", "POST"]),
         Route("/api/logist/vehicle-gas", vehicle_gas_api),
+        Route("/api/logist/fleet-gas", fleet_gas_api, methods=["GET", "POST"]),
         Route("/api/logist/drivers/{did:int}/vehicle", driver_vehicle_api, methods=["POST"]),
         Route("/api/logist/seal/{uid}", seal_photo),
         Route("/api/logist/waybill/{rid}", waybill_photo),
