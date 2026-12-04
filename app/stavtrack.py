@@ -211,14 +211,15 @@ class Stavtrack:
     def fuel_sensors(self, device_id: int) -> list[dict]:
         """Датчики топлива машины (ДУТ). В Ставтрэке тип «топливо» бывает и у датчиков цистерны
         («Объем жидкости, м3», уровень СУГ) — их в топливо не считаем, иначе ДУТ = бак + газ в цистерне."""
-        words = [w.strip().lower() for w in str(self.settings().get("lpg_words") or "").split(",") if w.strip()]
+        return [s for s in self.sensors(device_id) if s.get("type") == "fuel" and not self.is_lpg(s)]
 
-        def is_lpg(sensor: dict) -> bool:
-            name = str(sensor.get("name") or "").lower()
-            if "топл" in name or "дут" in name:
-                return False
-            return any(w in name for w in words) or str(sensor.get("unit") or "").lower().replace("³", "3") in ("м3", "m3")
-        return [s for s in self.sensors(device_id) if s.get("type") == "fuel" and not is_lpg(s)]
+    def is_lpg(self, sensor: dict) -> bool:
+        """Датчик цистерны СУГ (процент, объём жидкости), а не топливо в баке."""
+        words = [w.strip().lower() for w in str(self.settings().get("lpg_words") or "").split(",") if w.strip()]
+        name = str(sensor.get("name") or "").lower()
+        if "топл" in name or "дут" in name:
+            return False
+        return any(w in name for w in words) or str(sensor.get("unit") or "").lower().replace("³", "3") in ("м3", "m3")
 
     @staticmethod
     def _value(values: dict, sensor: dict):
@@ -417,9 +418,12 @@ class Stavtrack:
             pos = self.call("/positions", {"deviceIds": dev["id"]}) or []
             pos = next((p for p in pos if p.get("deviceId") == dev["id"]), None)
             for r in self.readings(dev["id"], pos):
-                if r["type"] in ("fuel", "ignition", "voltage", "odometer", "driver_assignment"):
+                if r["type"] in ("ignition", "voltage", "odometer", "driver_assignment"):
                     continue
-                if any(w in r["name"].lower() for w in words):
+                # в Ставтрэке датчики СУГ часто заведены с типом «топливо»: берём их, а ДУТ бака — нет
+                if r["type"] == "fuel" and not self.is_lpg(r):
+                    continue
+                if r["type"] == "fuel" or any(w in r["name"].lower() for w in words):
                     out.append({**r, "src": who})
         return out
 

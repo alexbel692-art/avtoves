@@ -1936,3 +1936,21 @@ def test_fleet_gas_on_bases_page(env):
         browser.close()
     assert errors == []
     fake.server.should_exit = True
+
+
+def test_lpg_readings_take_fuel_typed_tank_sensors(tmp_path):
+    """Датчики СУГ с типом «топливо» в Ставтрэке попадают в газ цистерны, ДУТ бака — нет."""
+    from app.stavtrack import Stavtrack, lpg_pct
+    db = DB(tmp_path / "l.db")
+    stv = Stavtrack(db)
+    db.save_vehicle({"plate": "А111АА77", "tank_l": 20000})
+    stv.device_for = lambda number: {"id": 7}
+    stv.call = lambda path, params=None: [{"deviceId": 7}]
+    stv.readings = lambda dev, pos: [
+        {"name": "ДУТ бак", "type": "fuel", "value": 300, "unit": "л"},
+        {"name": "Процент СУГ", "type": "fuel", "value": 64.0, "unit": "%"},
+        {"name": "Объем жидкости, м3", "type": "fuel", "value": 12800, "unit": ""},
+        {"name": "Напряжение", "type": "voltage", "value": 27, "unit": "В"}]
+    got = stv.lpg_readings("А111АА77")
+    assert [r["name"] for r in got] == ["Процент СУГ", "Объем жидкости, м3"]
+    assert lpg_pct(got, stv.tanks("А111АА77")) == 64.0
