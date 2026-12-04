@@ -79,7 +79,9 @@ MIGRATIONS = {
     # kind: '' — одиночка (в т.ч. с бочками на борту), tractor — тягач (ездит с прицепом), trailer — прицеп/полуприцеп
     "vehicles": {"tank_l": "REAL", "kind": "TEXT NOT NULL DEFAULT ''",
                  # взвешивание, по которому записана тара («Пустой вес»): по нему известно топливо в баках в таре
-                 "tare_wid": "INTEGER"},
+                 "tare_wid": "INTEGER",
+                 # показывать в блоке «Газовозы» на странице «Остатки на базах»
+                 "gas_fleet": "INTEGER NOT NULL DEFAULT 0"},
 }
 
 
@@ -98,6 +100,11 @@ class DB:
             for col, typ in cols.items():
                 if col not in have:
                     self.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        # один раз: в «Газовозы» сразу попадают все машины справочника (кроме тягачей — их газ в прицепе)
+        self.conn.execute("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        if not self.conn.execute("SELECT 1 FROM kv WHERE key='gas_fleet_init'").fetchone():
+            self.conn.execute("UPDATE vehicles SET gas_fleet=1 WHERE blocked=0 AND kind!='tractor'")
+            self.conn.execute("INSERT INTO kv(key, value) VALUES('gas_fleet_init', '1')")
         self.conn.commit()
         self.lock = threading.RLock()
 

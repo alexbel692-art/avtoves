@@ -130,8 +130,11 @@ button.tile:hover { border-color:var(--accent); }
 .fleet-sum { display:flex; gap:18px; align-items:center; flex-wrap:wrap; color:var(--muted); font-size:14px; } .fleet-sum b { color:var(--ink); font-size:16px; }
 .fleet-sum button svg.bi { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:2.2; vertical-align:-3px; margin-right:6px; }
 .tanks.trucks { grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); }
-.truck-card .tk { max-width:250px; } .truck-card .tk text { font-size:38px; }
-.truck-card .tag-k { font-size:12px; color:var(--muted); font-weight:600; }
+.truck-card .tk { max-width:300px; } .truck-card .tk text { font-size:36px; } .truck-card .tk text.nocap { font-size:20px; }
+.truck-card .s.stale { color:#ffb020; } .truck-card .s.why { color:var(--muted); }
+.truck-card .rm { background:none; border:0; color:var(--muted); cursor:pointer; font-size:12px; margin-left:auto; }
+.truck-card .tn { justify-content:flex-start; gap:8px; align-items:center; }
+.truck-card .tag-k { padding:2px 8px; border-radius:999px; background:rgba(56,140,255,.16); color:#8ec5ff; font-size:12px; font-weight:600; }
 .month-pick { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
 .month-pick #base-all[aria-pressed="true"], .gc-all[aria-pressed="true"] { background:var(--accent); color:#fff; border-color:var(--accent); }
 /* ---- общие: поле даты, справка, дозаправки, взвешивания */
@@ -1475,6 +1478,78 @@ function tankSvg(pct, label, emptyText) {
     [document.createTextNode(known ? fmt(Math.round(pct)) + '%' : (emptyText || 'нет объёма'))]));
   return svgEl;
 }
+// газовоз целиком: кабина, рама, колёса и цистерна, налитая газом на pct %; kind 'trailer' — тягач с полуприцепом
+function truckSvg(pct, kind, emptyText) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const id = 'tr' + Math.random().toString(36).slice(2, 8);
+  const known = pct !== null && pct !== undefined;
+  const p = known ? Math.max(0, Math.min(100, pct)) : 0;
+  const c = LEVEL(known ? pct : null);
+  const mk = (tag, attrs, kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); (kids || []).forEach((k) => n.append(k)); return n; };
+  const stop = (o, col, op) => mk('stop', { offset: o, 'stop-color': col, 'stop-opacity': op === undefined ? 1 : op });
+  const semi = kind === 'trailer';
+  // цистерна: x X…X+W, y Y…Y+H
+  const X = semi ? 112 : 104, Y = 40, W = semi ? 252 : 258, H = 82, B = Y + H;
+  const svgEl = mk('svg', { viewBox: '0 0 372 178', class: 'tk truck', role: 'img', 'aria-label': known ? `газовоз заполнен на ${fmt(pct)} %` : 'нет данных датчика' });
+  svgEl.append(mk('defs', {}, [
+    mk('linearGradient', { id: id + 'm', x1: 0, y1: 0, x2: 0, y2: 1 }, [stop(0, '#eef4fc'), stop(0.35, '#b7c6da'), stop(0.75, '#7489a6'), stop(1, '#43566f')]),
+    mk('linearGradient', { id: id + 'k', x1: 0, y1: 0, x2: 0, y2: 1 }, [stop(0, '#ffffff'), stop(0.6, '#e3e9f2'), stop(1, '#aebbd0')]),
+    mk('linearGradient', { id: id + 'w', x1: 0, y1: 0, x2: 1, y2: 1 }, [stop(0, '#9ed4ff'), stop(1, '#2b5d8f')]),
+    mk('linearGradient', { id: id + 'e', x1: 0, y1: 0, x2: 1, y2: 0 }, [stop(0, '#0a1628', 0.5), stop(0.1, '#0a1628', 0), stop(0.9, '#0a1628', 0), stop(1, '#0a1628', 0.5)]),
+    mk('linearGradient', { id: id + 'g', x1: 0, y1: 0, x2: 0, y2: 1 }, [stop(0, '#fff', 0.75), stop(0.28, '#fff', 0.12), stop(0.5, '#fff', 0)]),
+    mk('linearGradient', { id: id + 'l', x1: 0, y1: 0, x2: 0, y2: 1 }, [stop(0, c, 0.8), stop(0.5, c, 0.92), stop(1, '#06203a', 0.9)]),
+    mk('clipPath', { id: id + 'c' }, [mk('rect', { x: X, y: Y, width: W, height: H, rx: H / 2 })]),
+    mk('filter', { id: id + 'b', x: '-20%', y: '-50%', width: '140%', height: '200%' }, [mk('feGaussianBlur', { stdDeviation: 6 })]),
+  ]));
+  const metal = { fill: 'none', stroke: '#9fb2cc', 'stroke-width': 2, 'stroke-linecap': 'round' };
+  // тень и свечение под машиной
+  svgEl.append(mk('ellipse', { cx: 190, cy: 166, rx: 176, ry: 6, fill: '#000', opacity: 0.35 }));
+  if (known && p > 0) svgEl.append(mk('ellipse', { cx: X + W / 2, cy: B + 14, rx: W / 2, ry: 8, fill: c, opacity: 0.35, filter: `url(#${id}b)` }));
+  // рама
+  svgEl.append(mk('rect', { x: 14, y: 128, width: X + W - 18, height: 9, rx: 3, fill: '#2c3d55', stroke: '#5d7290', 'stroke-width': 1 }));
+  if (semi) svgEl.append(mk('rect', { x: 98, y: 120, width: 26, height: 8, rx: 2, fill: '#3b5170' }));     // седло
+  // опоры цистерны
+  svgEl.append(mk('path', { d: `M${X + 40} ${B - 4} l-6 10 h28 l-6 -10 M${X + W - 60} ${B - 4} l-6 10 h28 l-6 -10`, fill: '#5d7290' }));
+  // кабина (смотрит влево)
+  svgEl.append(mk('path', { d: 'M16 128 V70 Q16 46 40 44 H86 Q96 44 96 56 V128 Z', fill: `url(#${id}k)`, stroke: '#8fa3bf', 'stroke-width': 1.2 }));
+  svgEl.append(mk('path', { d: 'M22 84 V68 Q22 52 40 51 H62 V84 Z', fill: `url(#${id}w)`, stroke: '#1d3a5c', 'stroke-width': 1 }));     // лобовое
+  svgEl.append(mk('rect', { x: 67, y: 52, width: 22, height: 26, rx: 3, fill: `url(#${id}w)`, stroke: '#1d3a5c', 'stroke-width': 1 }));    // боковое окно
+  svgEl.append(mk('path', { d: 'M22 52 L40 51', stroke: '#fff', 'stroke-opacity': 0.8, 'stroke-width': 2 }));
+  svgEl.append(mk('path', { d: 'M64 90 V124 M30 98 H58 M30 104 H58 M30 110 H58', stroke: '#9fb2cc', 'stroke-width': 1.5 }));                 // дверь и решётка
+  svgEl.append(mk('rect', { x: 10, y: 112, width: 12, height: 9, rx: 2, fill: '#ffd76a' }));                                                 // фара
+  svgEl.append(mk('rect', { x: 8, y: 122, width: 30, height: 7, rx: 2, fill: '#3b5170' }));                                                   // бампер
+  svgEl.append(mk('path', { d: 'M88 40 V30', stroke: '#9fb2cc', 'stroke-width': 4, 'stroke-linecap': 'round' }));                             // выхлоп
+  // цистерна с газом
+  svgEl.append(mk('rect', { x: X, y: Y, width: W, height: H, rx: H / 2, fill: `url(#${id}m)` }));
+  if (known && p > 0) {
+    const top = B - H * p / 100;
+    const wave = (amp, dy) => { let d = `M-160 ${top + dy}`; for (let x = -160; x < 560; x += 80) d += ` q20 ${-amp} 40 0 t40 0`; return d + ` V${B + 10} H-160 Z`; };
+    const surf = (amp) => { let d = `M-160 ${top}`; for (let x = -160; x < 560; x += 80) d += ` q20 ${-amp} 40 0 t40 0`; return d; };
+    svgEl.append(mk('g', { 'clip-path': `url(#${id}c)` }, [
+      mk('rect', { x: X, y: Y, width: W, height: H, fill: '#0b1a31', opacity: 0.35 }),
+      mk('path', { class: 'wave w2', d: wave(3, 2), fill: c, opacity: 0.45 }),
+      mk('path', { class: 'wave', d: wave(4, 0), fill: `url(#${id}l)` }),
+      mk('path', { class: 'wave', d: surf(4), fill: 'none', stroke: '#fff', 'stroke-opacity': 0.55, 'stroke-width': 2 }),
+    ]));
+  }
+  svgEl.append(mk('rect', { x: X, y: Y, width: W, height: H, rx: H / 2, fill: `url(#${id}e)` }));
+  svgEl.append(mk('rect', { x: X, y: Y, width: W, height: H, rx: H / 2, fill: `url(#${id}g)` }));
+  svgEl.append(mk('path', { d: `M${X + 34} ${Y + 10} Q${X + W / 2} ${Y + 1} ${X + W - 34} ${Y + 10}`, fill: 'none', stroke: '#fff', 'stroke-opacity': 0.7, 'stroke-width': 3, 'stroke-linecap': 'round' }));
+  svgEl.append(mk('rect', { x: X, y: Y, width: W, height: H, rx: H / 2, fill: 'none', stroke: 'rgba(255,255,255,.6)', 'stroke-width': 1.4 }));
+  // ограждение и лестница сзади
+  const r0 = X + W / 2 - 50, r1 = X + W / 2 + 70;
+  svgEl.append(mk('path', { ...metal, d: `M${r0} ${Y + 1}V${Y - 14}M${r0 + 40} ${Y}V${Y - 14}M${r0 + 80} ${Y}V${Y - 14}M${r1} ${Y + 1}V${Y - 14}M${r0} ${Y - 14}H${r1}M${r0} ${Y - 7}H${r1}` }));
+  let ladder = `M${X + W - 22} ${Y - 14}V${B + 6}M${X + W - 10} ${Y - 14}V${B + 6}`;
+  for (let y = Y - 8; y < B + 6; y += 10) ladder += `M${X + W - 22} ${y}H${X + W - 10}`;
+  svgEl.append(mk('path', { ...metal, d: ladder, 'stroke-width': 1.8 }));
+  // колёса
+  const wheel = (cx) => [mk('circle', { cx, cy: 146, r: 15, fill: '#1a2433', stroke: '#0c121c', 'stroke-width': 2 }),
+    mk('circle', { cx, cy: 146, r: 6.5, fill: '#8fa3bf' }), mk('circle', { cx, cy: 146, r: 2.5, fill: '#43566f' })];
+  (semi ? [44, 82, X + W - 100, X + W - 66, X + W - 32] : [46, X + W - 92, X + W - 56]).forEach((x) => wheel(x).forEach((n) => svgEl.append(n)));
+  svgEl.append(mk('text', known ? { x: X + W / 2, y: Y + H / 2 + 14, 'text-anchor': 'middle' } : { x: X + W / 2, y: Y + H / 2 + 8, 'text-anchor': 'middle', class: 'nocap' },
+    [document.createTextNode(known ? fmt(Math.round(pct)) + '%' : (emptyText || 'нет данных'))]));
+  return svgEl;
+}
 function sparkline(values, color) {
   const NS = 'http://www.w3.org/2000/svg';
   const vs = values && values.length ? values : [0];
@@ -2302,35 +2377,71 @@ async function renderBases() {
 }
 
 // газовозы: сколько газа в каждой цистерне сейчас — по датчику СУГ (% × объём цистерны), иначе по весам
-function editTruck(t) {
-  form(t ? 'Газовоз ' + t.plate : 'Новый газовоз', [
-    { name: 'plate', label: 'Госномер машины или прицепа-цистерны', value: t ? t.plate : '', maxlength: 20 },
-    { name: 'kind', label: 'Что это', value: t ? t.kind : '', options: [{ value: '', label: 'Машина с цистерной (одиночка)' }, { value: 'trailer', label: 'Прицеп / полуприцеп-цистерна' }] },
-    { name: 'tank_l', label: 'Объём цистерны, литров', value: t ? String(t.tank_l) : '', inputmode: 'numeric' },
-    { name: 'model', label: 'Марка, если нужно', value: t ? t.model : '', maxlength: 80 },
-  ], t ? 'Сохранить' : 'Добавить газовоз', (v) => api('/api/logist/fleet-gas', 'POST', v));
+function editTruck(t, choice) {
+  const KINDS = [{ value: '', label: 'Машина с цистерной (одиночка)' }, { value: 'trailer', label: 'Прицеп / полуприцеп-цистерна' }];
+  if (t) {
+    return form('Газовоз ' + t.plate, [
+      { name: 'kind', label: 'Что это', value: t.kind, options: KINDS },
+      { name: 'tank_l', label: 'Объём цистерны, литров', value: t.tank_l ? String(t.tank_l) : '', inputmode: 'numeric' },
+      { name: 'model', label: 'Марка, если нужно', value: t.model, maxlength: 80 },
+    ], 'Сохранить', (v) => api('/api/logist/fleet-gas', 'POST', { ...v, plate: t.plate }));
+  }
+  const list = choice || [];
+  form('Добавить газовоз', [
+    { name: 'pick', label: 'Машина из справочника', value: list.length ? list[0].plate : 'new',
+      options: list.map((c) => ({ value: c.plate, label: c.plate + (c.kind === 'trailer' ? ' · прицеп' : '') + (c.model ? ' · ' + c.model : '') }))
+        .concat([{ value: 'new', label: 'Другая — ввести номер ниже' }]) },
+    { name: 'plate', label: 'Госномер (если машины нет в справочнике)', value: '', maxlength: 20 },
+    { name: 'kind', label: 'Что это (для новой машины)', value: '', options: KINDS },
+    { name: 'tank_l', label: 'Объём цистерны, литров', value: '', inputmode: 'numeric' },
+    { name: 'model', label: 'Марка, если нужно', value: '', maxlength: 80 },
+  ], 'Добавить газовоз', (v) => {
+    const fresh = v.pick === 'new' || v.plate.trim();
+    const was = list.find((c) => c.plate === v.pick);
+    return api('/api/logist/fleet-gas', 'POST', fresh ? { plate: v.plate, kind: v.kind, tank_l: v.tank_l, model: v.model }
+      : { plate: v.pick, tank_l: v.tank_l || (was && was.tank_l) || '', model: v.model });
+  });
 }
+const agoText = (s) => s < 90 ? 'только что' : s < 3600 ? Math.round(s / 60) + ' мин назад' : s < 86400 ? Math.round(s / 3600) + ' ч назад' : Math.round(s / 86400) + ' дн назад';
+let fleetTimer = null;
 function fleetBlock(fleet, basesTotal) {
+  const canEdit = () => me.role === 'logist' || me.role === 'stock';
+  // газ по датчикам СУГ обновляется сам каждые 30 секунд, пока страница открыта
+  clearInterval(fleetTimer);
+  fleetTimer = setInterval(async () => {
+    const box = document.getElementById('fleet-gas');
+    if (!box) { clearInterval(fleetTimer); return; }
+    if (document.hidden || dlg.open) return;
+    try { const fresh = await api('/api/logist/fleet-gas'); const now = document.getElementById('fleet-gas'); if (now) now.replaceWith(fleetBlock(fresh, basesTotal)); } catch (e) { /* связи нет — покажем в следующий раз */ }
+  }, 30000);
   const card = (t) => {
+    const live = t.pct !== null && t.pct !== undefined;
     const liters = t.liters !== null ? t.liters : t.scale_l;
-    const src = t.liters !== null ? `датчик СУГ ${fmt(t.pct)} %` + (t.at ? ' · ' + when(t.at).slice(11) : '')
-      : t.scale_l !== null ? 'по весам (датчика нет)' : (fleet.sensor ? 'нет данных датчика' : 'Ставтрэк не подключён');
+    const pct = live ? t.pct : (t.scale_l !== null && t.tank_l ? t.scale_l / t.tank_l * 100 : null);
+    const stale = live && t.age_s !== null && t.age_s !== undefined && t.age_s > 900;
+    const src = live ? `датчик СУГ ${fmt(t.pct)} %` + (t.at ? ' · ' + when(t.at).slice(11) : '')
+      : t.scale_l !== null ? 'по весам (датчик СУГ: ' + (t.why || 'нет данных') + ')' : (t.why || (fleet.sensor ? 'нет данных датчика' : 'Ставтрэк не подключён'));
     return el('div', { class: 'tank-card truck-card', 'data-truck': t.plate },
-      el('div', { class: 'tn' }, el('span', null, t.plate), el('span', { class: 'tag-k' }, t.kind === 'trailer' ? 'прицеп' : 'газовоз')),
-      tankSvg(t.liters !== null ? t.pct : (t.scale_l !== null && t.tank_l ? t.scale_l / t.tank_l * 100 : null), null, 'нет данных'),
-      el('div', { class: 'amt' }, el('span', { class: 'v' }, liters === null ? '—' : fmt(liters) + ' л'), ' из ' + fmt(t.tank_l) + ' л'),
-      el('div', { class: 's' }, src),
+      el('div', { class: 'tn' }, el('span', null, t.plate), el('span', { class: 'tag-k' }, t.kind === 'trailer' ? 'прицеп' : 'газовоз'),
+        canEdit() ? el('button', { class: 'rm', title: 'Убрать из газовозов', 'aria-label': 'Убрать ' + t.plate + ' из газовозов',
+          onclick: () => confirmBox(`Убрать ${t.plate} из блока «Газовозы»? Машина останется в справочнике, вернуть её можно кнопкой «Добавить газовоз».`, 'Убрать',
+            () => api('/api/logist/fleet-gas', 'POST', { plate: t.plate, remove: true })) }, '×') : null),
+      truckSvg(pct, t.kind, 'нет данных'),
+      el('div', { class: 'amt' }, el('span', { class: 'v' }, liters === null || liters === undefined ? (live ? fmt(t.pct) + ' %' : '—') : fmt(liters) + ' л'),
+        t.tank_l ? ' из ' + fmt(t.tank_l) + ' л' : ' · объём цистерны не указан'),
+      el('div', { class: 's' + (live ? '' : ' why') }, src),
+      stale ? el('div', { class: 's stale' }, '⚠ трекер не обновлялся ' + agoText(t.age_s) + ' — показание старое') : null,
       t.tractor || t.driver ? el('div', { class: 's' }, [t.tractor ? 'с тягачом ' + t.tractor : '', t.driver].filter(Boolean).join(' · ')) : null,
-      t.liters !== null && t.scale_l !== null ? el('div', { class: 's' }, 'по весам: ' + fmt(t.scale_l) + ' л') : null,
-      el('button', { class: 'setcap', onclick: () => editTruck(t) }, 'Изменить'));
+      live && t.scale_l !== null ? el('div', { class: 's' }, 'по весам: ' + fmt(t.scale_l) + ' л') : null,
+      canEdit() ? el('button', { class: 'setcap', onclick: () => editTruck(t) }, 'Изменить') : null);
   };
   return el('section', { class: 'fleet-block', id: 'fleet-gas' },
     el('div', { class: 'card-h' }, el('h2', null, navIcon('truck', 'hi'), 'Газовозы'),
       el('div', { class: 'fleet-sum' }, el('span', null, 'в газовозах ', el('b', { id: 'fleet-total' }, fmt(fleet.total_l) + ' л'), ' из ' + fmt(fleet.capacity_l) + ' л'),
         el('span', null, 'всего газа: ', el('b', { id: 'gas-all' }, fmt((basesTotal || 0) + (fleet.total_l || 0)) + ' л'), ' (базы + газовозы)'),
-        el('button', { class: 'primary', id: 'add-truck', onclick: () => editTruck(null) }, navIcon('plus', 'bi'), 'Добавить газовоз'))),
+        canEdit() ? el('button', { class: 'primary', id: 'add-truck', onclick: () => editTruck(null, fleet.choice) }, navIcon('plus', 'bi'), 'Добавить газовоз') : null)),
     fleet.trucks.length ? el('div', { class: 'tanks trucks' }, fleet.trucks.map(card))
-      : el('p', { class: 'empty' }, 'Газовозов с указанным объёмом цистерны пока нет. Нажмите «Добавить газовоз».'));
+      : el('p', { class: 'empty' }, 'Газовозов пока нет. Нажмите «Добавить газовоз» и выберите машину из справочника.'));
 }
 
 // легенда цветов уровня газа в ёмкостях

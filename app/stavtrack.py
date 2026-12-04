@@ -59,6 +59,17 @@ def plate_key(text) -> str:
     return found.group(0) if found else clean
 
 
+def age_of(when) -> int | None:
+    """Сколько секунд назад было время трекера (UTC)."""
+    try:
+        moment = datetime.fromisoformat(str(when).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return int((datetime.now(timezone.utc) - moment).total_seconds())
+
+
 def clean(v):
     """Число из датчика: округляем; явная ошибка расчёта (датчик отключён, значения 10^27) — «нет данных»."""
     if isinstance(v, bool) or v is None:
@@ -102,6 +113,7 @@ class StError(Exception):
 class Stavtrack:
     def __init__(self, db):
         self.db = db
+        self.lpg_info: dict = {}
         with db.lock:
             db.conn.executescript(SCHEMA)
             cols = {r[1] for r in db.conn.execute("PRAGMA table_info(weigh_fuel)")}
@@ -411,12 +423,26 @@ class Stavtrack:
     def lpg_readings(self, plate: str, trailer: str = "") -> list[dict]:
         words = [w.strip().lower() for w in str(self.settings().get("lpg_words") or "").split(",") if w.strip()]
         out = []
+        # почему нет данных и от какого момента показание — для карточки газовоза (lpg_info)
+        info = {"why": "", "pos_time": None, "age_s": None, "device": ""}
         for who, number in (("машина", plate), ("прицеп", trailer)):
-            dev = self.device_for(number) if number else None
+            if not number:
+                continue
+            dev = self.device_for(number)
             if not dev:
+                key = plate_key(number)
+                same = [d["name"] for d in self.devices() if plate_key(d["name"]) == key]
+                info["why"] = info["why"] or (
+                    f"в Ставтрэке несколько устройств с номером {number}: привяжите нужное в настройках Ставтрэка" if len(same) > 1
+                    else f"{number} не найден в Ставтрэке")
                 continue
             pos = self.call("/positions", {"deviceIds": dev["id"]}) or []
             pos = next((p for p in pos if p.get("deviceId") == dev["id"]), None)
+            when = (pos or {}).get("deviceTime") or (pos or {}).get("satTime")
+            if when and (not info["pos_time"] or str(when) > str(info["pos_time"])):
+                info.update(pos_time=when, age_s=age_of(when), device=dev["name"])
+            if not pos:
+                info["why"] = info["why"] or f"трекер {dev['name']} не присылает данных"
             for r in self.readings(dev["id"], pos):
                 if r["type"] in ("ignition", "voltage", "odometer", "driver_assignment"):
                     continue
@@ -425,6 +451,9 @@ class Stavtrack:
                     continue
                 if r["type"] == "fuel" or any(w in r["name"].lower() for w in words):
                     out.append({**r, "src": who})
+        if not out and not info["why"]:
+            info["why"] = "у машины в Ставтрэке нет датчика СУГ"
+        self.lpg_info[(plate, trailer)] = info
         return out
 
     def tanks(self, plate: str, trailer: str = "") -> dict:

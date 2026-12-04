@@ -1912,6 +1912,17 @@ def test_fleet_gas_on_bases_page(env):
     assert trucks["М555ММ77"]["liters"] is None and trucks["М555ММ77"]["tank_l"] == 12000
     assert r["total_l"] == sum(x["liters"] if x["liters"] is not None else (x["scale_l"] or 0) for x in r["trucks"])
     assert r["capacity_l"] == sum(x["tank_l"] for x in r["trucks"])
+    assert trucks["М555ММ77"]["why"]                 # почему нет процента — видно в карточке
+    assert trucks["АВ123477"]["at"] and trucks["АВ123477"]["age_s"] is not None    # время показания трекера, а не запроса
+    # машина справочника без объёма: её можно выбрать в «Добавить газовоз», а потом убрать из блока
+    ctx.db.save_vehicle({"plate": "К321КК26", "model": "КамАЗ"})
+    assert "К321КК26" in [c["plate"] for c in call(public, "/api/logist/fleet-gas", token=logist)[1]["choice"]]
+    assert "Т100АА26" not in [c["plate"] for c in call(public, "/api/logist/fleet-gas", token=logist)[1]["choice"]]
+    assert call(public, "/api/logist/fleet-gas", "POST", {"plate": "К321КК26", "tank_l": ""}, logist)[0] == 200
+    r2 = call(public, "/api/logist/fleet-gas", token=logist)[1]
+    assert "К321КК26" in [t["plate"] for t in r2["trucks"]] and "К321КК26" not in [c["plate"] for c in r2["choice"]]
+    assert call(public, "/api/logist/fleet-gas", "POST", {"plate": "К321КК26", "remove": True}, logist)[0] == 200
+    assert "К321КК26" not in [t["plate"] for t in call(public, "/api/logist/fleet-gas", token=logist)[1]["trucks"]]
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
         page = browser.new_page(viewport={"width": 1366, "height": 900})
@@ -1954,3 +1965,21 @@ def test_lpg_readings_take_fuel_typed_tank_sensors(tmp_path):
     got = stv.lpg_readings("А111АА77")
     assert [r["name"] for r in got] == ["Процент СУГ", "Объем жидкости, м3"]
     assert lpg_pct(got, stv.tanks("А111АА77")) == 64.0
+
+
+def test_gas_fleet_seeded_with_all_vehicles(tmp_path):
+    """При обновлении в «Газовозы» сразу попадают все машины справочника, кроме тягачей и стоп-листа."""
+    import sqlite3
+    path = tmp_path / "s.db"
+    con = sqlite3.connect(path)
+    con.executescript("CREATE TABLE vehicles (plate TEXT PRIMARY KEY, model TEXT NOT NULL DEFAULT '', counterparty TEXT NOT NULL DEFAULT '', "
+                      "driver TEXT NOT NULL DEFAULT '', tare REAL, blocked INTEGER NOT NULL DEFAULT 0, comment TEXT NOT NULL DEFAULT '', "
+                      "kind TEXT NOT NULL DEFAULT '');"
+                      "INSERT INTO vehicles(plate, kind) VALUES('В766КО790', ''), ('Т100АА26', 'tractor'), ('АВ123477', 'trailer');"
+                      "INSERT INTO vehicles(plate, blocked) VALUES('Х000ХХ77', 1);")
+    con.commit()
+    con.close()
+    db = DB(path)
+    assert [v["plate"] for v in db.vehicles() if v["gas_fleet"]] == ["АВ123477", "В766КО790"]
+    db.x("UPDATE vehicles SET gas_fleet=0")
+    assert not [v for v in DB(path).vehicles() if v["gas_fleet"]]     # только один раз

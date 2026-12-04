@@ -638,35 +638,52 @@ def build_routes(ctx, public: bool) -> list[Route]:
 
     tank_cache: dict[tuple, tuple[float, dict | None]] = {}
 
-    async def tank_live(plate: str, trailer: str) -> dict | None:
-        """Сколько газа в цистерне сейчас по датчику ППМ (Ставтрэк), не чаще раза в минуту на машину."""
-        if not plate or not stv.ready():
+    def local_time(when) -> str | None:
+        """Время трекера (UTC) по часам сервера."""
+        try:
+            moment = datetime.fromisoformat(str(when).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
             return None
+        return (moment.astimezone() if moment.tzinfo else moment).replace(tzinfo=None).isoformat(timespec="seconds")
+
+    async def tank_state(plate: str, trailer: str) -> dict:
+        """Газ в цистерне по датчику СУГ (Ставтрэк) сейчас: процент, литры, время показания трекера и почему нет данных.
+        Ставтрэк спрашиваем не чаще раза в 30 секунд на машину."""
+        if not plate:
+            return {"pct": None, "why": ""}
+        if not stv.ready():
+            return {"pct": None, "why": "Ставтрэк не подключён"}
         key = (plate, trailer)
         hit = tank_cache.get(key)
-        if hit and time.time() - hit[0] < 60:
+        if hit and time.time() - hit[0] < 30:
             return hit[1]
 
         def work():
             try:
                 readings = stv.lpg_readings(plate, trailer)
             except Exception:  # noqa: BLE001 — нет связи со Ставтрэком: просто не показываем
-                return None
+                return {"pct": None, "why": "нет связи со Ставтрэком"}
+            info = stv.lpg_info.get(key) or {}
             tanks = stv.tanks(plate, trailer)
             pct = lpg_pct(readings, tanks)
-            if pct is None:
-                return None
             tank = tanks.get("прицеп") or tanks.get("машина")
-            return {"pct": pct, "liters": round(tank * pct / 100) if tank else None, "tank_l": tank,
-                    "at": now_iso()}
+            why = "" if pct is not None else (info.get("why") or ("датчик СУГ не прислал показание" if readings else "нет датчика СУГ"))
+            return {"pct": pct, "liters": round(tank * pct / 100) if tank and pct is not None else None, "tank_l": tank,
+                    "at": local_time(info.get("pos_time")) or now_iso(), "age_s": info.get("age_s"),
+                    "device": info.get("device") or "", "why": why}
         try:
             val = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(None, work), 8)
         except asyncio.TimeoutError:
-            val = None
+            val = {"pct": None, "why": "Ставтрэк не ответил за 8 секунд"}
         tank_cache[key] = (time.time(), val)
         if len(tank_cache) > 500:
             tank_cache.clear()
         return val
+
+    async def tank_live(plate: str, trailer: str) -> dict | None:
+        """Сколько газа в цистерне сейчас по датчику СУГ; None — нет данных."""
+        val = await tank_state(plate, trailer)
+        return val if val.get("pct") is not None else None
 
     def base_point() -> dict | None:
         """Где база с весами: приложение по GPS само предлагает взвеситься."""
@@ -1872,22 +1889,35 @@ def build_routes(ctx, public: bool) -> list[Route]:
             plate = norm_plate(str(b.get("plate") or ""))[0]
             if len(plate) < 6:
                 raise Bad("Укажите госномер")
-            kind = b.get("kind") if b.get("kind") in ("", "trailer") else ""
-            try:
-                raw = b.get("tank_l")
-                tank = float(str("" if raw is None else raw).replace(",", ".").replace(" ", "").replace("\xa0", ""))
-            except ValueError as exc:
-                raise Bad("Объём цистерны: укажите литры") from exc
-            if not 100 <= tank <= 100000:
-                raise Bad("Объём цистерны: от 100 до 100 000 л")
+            kind = b.get("kind") if b.get("kind") in ("", "trailer") else None   # None — как в справочнике
+            raw = str("" if b.get("tank_l") is None else b.get("tank_l")).replace(",", ".").replace(" ", "").replace("\xa0", "")
+            tank = None
+            if raw and not b.get("remove"):
+                try:
+                    tank = float(raw)
+                except ValueError as exc:
+                    raise Bad("Объём цистерны: укажите литры") from exc
+                if not 100 <= tank <= 100000:
+                    raise Bad("Объём цистерны: от 100 до 100 000 л")
             veh = db.vehicle(plate) or {"plate": plate}
-            if veh.get("kind") == "tractor" and kind == "":
+            if b.get("remove"):
+                db.x("UPDATE vehicles SET gas_fleet=0 WHERE plate=?", (plate,))
+                return JSONResponse({"ok": True, "plate": plate})
+            if kind is None:
+                kind = veh.get("kind") or ""
+            if kind == "tractor" or (veh.get("kind") == "tractor" and kind == ""):
                 raise Bad("Это тягач: газ у него в прицепе — добавьте прицеп-цистерну")
-            veh.update({"kind": kind, "tank_l": round(tank),
+            veh.update({"kind": kind, "tank_l": round(tank) if tank else veh.get("tank_l"),
                         "model": text(b.get("model"), "Марка", 80, False) or veh.get("model") or ""})
             db.save_vehicle(veh)
+            db.x("UPDATE vehicles SET gas_fleet=1 WHERE plate=?", (plate,))
             return JSONResponse({"ok": True, "plate": plate})
-        tanks = [v for v in db.vehicles() if v.get("tank_l") and not v.get("blocked")]
+        every = [v for v in db.vehicles() if not v.get("blocked")]
+        tanks = [v for v in every if v.get("gas_fleet") or v.get("tank_l")]
+        shown = {v["plate"] for v in tanks}
+        # для «Добавить газовоз»: машины и прицепы справочника, которых в блоке ещё нет (тягачи — нет, газ у них в прицепе)
+        choice = [{"plate": v["plate"], "kind": v.get("kind") or "", "model": v.get("model") or "", "tank_l": v.get("tank_l")}
+                  for v in every if v["plate"] not in shown and v.get("kind") != "tractor"]
 
         def last_use(trailer: str) -> dict:
             """С каким тягачом и водителем прицеп был последний раз (назначение логиста, взвешивание, выгрузка)."""
@@ -1897,27 +1927,35 @@ def build_routes(ctx, public: bool) -> list[Route]:
                         "ORDER BY 3 DESC LIMIT 1", (trailer, trailer, trailer))
             return rows[0] if rows else {}
 
+        def last_driver(plate: str) -> dict:
+            """Кто ездит на машине: кому её назначил логист, иначе кто последним взвешивался на ней."""
+            got = db.q("SELECT name AS driver FROM drivers WHERE as_plate=? AND active=1 AND as_at IS NOT NULL "
+                       "ORDER BY as_at DESC LIMIT 1", (plate,))
+            return got[0] if got else (db.q("SELECT d.name AS driver FROM weighings w JOIN drivers d ON d.id=w.driver_id "
+                                            "WHERE w.plate=? ORDER BY w.id DESC LIMIT 1", (plate,)) or [{}])[0]
+
         async def one(v: dict) -> dict:
             if v.get("kind") == "trailer":
                 use = last_use(v["plate"])
                 tractor = use.get("plate") or ""
-                live = await tank_live(tractor, v["plate"]) if tractor else await tank_live(v["plate"], "")
+                live = await tank_state(tractor, v["plate"]) if tractor else await tank_state(v["plate"], "")
             else:
-                use = (db.q("SELECT d.name AS driver FROM weighings w LEFT JOIN drivers d ON d.id=w.driver_id WHERE w.plate=? "
-                            "ORDER BY w.id DESC LIMIT 1", (v["plate"],)) or [{}])[0]
+                use = last_driver(v["plate"])
                 tractor = ""
-                live = await tank_live(v["plate"], "")
+                live = await tank_state(v["plate"], "")
             road = road_info(tractor or v["plate"])
-            return {"plate": v["plate"], "kind": v.get("kind") or "", "model": v.get("model") or "", "tank_l": v["tank_l"],
+            known = live.get("pct") is not None
+            return {"plate": v["plate"], "kind": v.get("kind") or "", "model": v.get("model") or "", "tank_l": v.get("tank_l"),
                     "tractor": tractor, "driver": use.get("driver") or "",
-                    "pct": live["pct"] if live else None, "liters": live["liters"] if live else None,
-                    "at": live["at"] if live else None, "scale_l": road["left_l"] if road else None}
+                    "pct": live.get("pct"), "liters": live.get("liters") if known else None,
+                    "at": live.get("at") if known else None, "age_s": live.get("age_s"), "why": live.get("why") or "",
+                    "scale_l": road["left_l"] if road else None}
         rows = list(await asyncio.gather(*(one(v) for v in tanks)))
         rows.sort(key=lambda r: r["plate"])
         known = [r["liters"] if r["liters"] is not None else r["scale_l"] for r in rows]
-        return JSONResponse({"trucks": rows, "sensor": stv.ready(),
+        return JSONResponse({"trucks": rows, "sensor": stv.ready(), "choice": choice,
                              "total_l": round(sum(x for x in known if x is not None)),
-                             "capacity_l": round(sum(r["tank_l"] for r in rows))})
+                             "capacity_l": round(sum(r["tank_l"] or 0 for r in rows))})
 
     # ---- логист назначает водителю машину и прицеп: приложение водителя переключается на них само
     @handler
