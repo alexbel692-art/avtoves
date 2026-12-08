@@ -1076,7 +1076,7 @@ async function renderHome() {
           onPick: (x) => toMonth(x.month) }))));
 }
 
-// ----- приложение водителя (Google Play) -----
+// ----- приложение водителя (APK, по желанию Google Play) -----
 async function renderDriverApp() {
   const a = await api('/api/logist/appinfo');
   const privacy = location.origin + '/privacy';
@@ -1104,7 +1104,7 @@ async function renderDriverApp() {
     appMsg = { ok: `Уведомление отправлено на телефонов: ${res.phones}.` + (res.dead ? ` Устаревших подписок удалено: ${res.dead}.` : '') };
   });
   return el('div', null,
-    el('p', { class: 'note' }, 'Приложение водителя ставится из Google Play: обновления приходят сами, уведомления о заказах — через Google (Firebase).'),
+    el('p', { class: 'note' }, 'Приложение водителя ставится файлом APK: GitHub → Actions → «АвтоВес Водитель — APK» → последняя сборка → Artifacts. Уведомления о заказах приходят через Google (Firebase), даже когда приложение закрыто; на телефоне нужны сервисы Google Play. Сведения ниже нужны, только если выкладывать приложение в Google Play.'),
     el('div', { class: 'controls' }, el('button', { class: 'primary', id: 'app-edit', onclick: edit }, 'Изменить сведения'),
       upload, el('button', { id: 'fb-upload', onclick: () => upload.click() }, a.push ? 'Заменить ключ Firebase' : 'Загрузить ключ Firebase'),
       el('button', { id: 'push-test', onclick: testPush, disabled: !a.push || !a.push_list.length }, 'Проверить уведомление')),

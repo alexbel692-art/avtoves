@@ -15,7 +15,7 @@ android {
         targetSdk 36          // Google Play с 31.08.2026 принимает только Android 16 (API 36)
         // номер сборки для Google Play растёт сам: номер запуска сборки на GitHub + 100
         versionCode(((System.getenv('VERSION_CODE') ?: '1') as int) + 100)
-        versionName '2.3'
+        versionName '2.4'
     }
 
     signingConfigs {
