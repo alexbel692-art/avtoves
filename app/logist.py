@@ -134,6 +134,14 @@ class Bad(Exception):
         self.message, self.status = message, status
 
 
+def fmt_num(v) -> str:
+    """Число для текста: 6,4 · 12."""
+    if v is None:
+        return "—"
+    v = round(float(v), 1)
+    return (str(int(v)) if v == int(v) else str(v)).replace(".", ",")
+
+
 def now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
@@ -333,6 +341,19 @@ def init_db(db):
                 if col not in have:
                     db.conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
         db.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_drivers_login ON drivers(login) WHERE login<>''")
+        # история назначений: кто на какой машине ездил, кто назначил, когда и почему снято
+        db.conn.execute("CREATE TABLE IF NOT EXISTS assign_log (id INTEGER PRIMARY KEY AUTOINCREMENT, driver_id INTEGER, "
+                        "driver TEXT NOT NULL DEFAULT '', plate TEXT NOT NULL, trailer TEXT NOT NULL DEFAULT '', "
+                        "by TEXT NOT NULL DEFAULT '', at TEXT NOT NULL, ended_at TEXT, end_by TEXT NOT NULL DEFAULT '', "
+                        "end_reason TEXT NOT NULL DEFAULT '')")
+        if not db.conn.execute("SELECT 1 FROM assign_log LIMIT 1").fetchone():
+            # назначения, сделанные до появления истории, — первыми строками
+            db.conn.execute("INSERT INTO assign_log(driver_id, driver, plate, trailer, by, at) "
+                            "SELECT id, name, as_plate, as_trailer, as_by, as_at FROM drivers WHERE as_plate<>'' AND as_at IS NOT NULL")
+        # тревоги по газовозам для логиста: трекер молчит, мало газа в цистерне
+        db.conn.execute("CREATE TABLE IF NOT EXISTS fleet_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, plate TEXT NOT NULL, "
+                        "kind TEXT NOT NULL, since TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', value REAL, "
+                        "resolved_at TEXT, seen INTEGER NOT NULL DEFAULT 0)")
         # Права администратора — только у отдельного пользователя-администратора, не у логистов
         db.conn.execute("UPDATE logists SET admin=0 WHERE role<>'admin' AND admin<>0")
         db.conn.commit()
@@ -389,8 +410,15 @@ def release_after_trip(db, wid: int, plate: str):
                     "(kind='departure' OR id IN (SELECT w2_id FROM trips WHERE w2_id IS NOT NULL)) LIMIT 1",
                     (plate, plate, wid, str(d["as_at"])[:19]))
         if went:
-            db.x("UPDATE drivers SET as_plate='', as_trailer='', as_at=?, as_by='рейс закрыт' WHERE id=?",
-                 (datetime.now().isoformat(timespec="milliseconds"), d["id"]))
+            now = datetime.now().isoformat(timespec="milliseconds")
+            db.x("UPDATE drivers SET as_plate='', as_trailer='', as_at=?, as_by='рейс закрыт' WHERE id=?", (now, d["id"]))
+            end_assignment(db, d["id"], now, "", "рейс закрыт: машина вернулась на базу")
+
+
+def end_assignment(db, driver_id: int, when: str, by: str, reason: str):
+    """Закрыть открытую запись в истории назначений водителя."""
+    db.x("UPDATE assign_log SET ended_at=?, end_by=?, end_reason=? WHERE driver_id=? AND ended_at IS NULL",
+         (when, by, reason, driver_id))
 
 
 def legs(db, density: float, tol_pct: float, tol_l: float, date_from: str | None = None,
@@ -1560,7 +1588,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         if owner is not None:
             return n
         n += db.q("SELECT COUNT(*) AS n FROM clients WHERE reviewed=0 AND active=1")[0]["n"]
-        return n + len(bad_legs()) + len(failed_orders())
+        return n + len(bad_legs()) + len(failed_orders()) + len(fleet_alert_list())
 
     @handler
     async def notices(request: Request):
@@ -1584,6 +1612,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
             "unpaid": [row(r) for r in unpaid],
             "legs": [] if owner else bad_legs(),
             "failed_orders": [] if owner else failed_orders(),
+            "fleet_alerts": [] if owner else fleet_alert_list(),
             "new_clients": [] if owner else db.q("SELECT id, name FROM clients WHERE reviewed=0 AND active=1 ORDER BY name"),
             "count": notice_count(owner),
             "invoice_counts": {k: db.q(f"SELECT COUNT(*) AS n FROM unloads u JOIN clients c ON c.id=u.client_id "
@@ -1912,37 +1941,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
                              "refueled": round(sum(e.get("liters", 0) for e in ev if e["kind"] == "refuel"), 2)})
 
     # ---- газовозы: сколько газа в каждой цистерне сейчас (датчик СУГ × объём цистерны) и по весам
-    @handler
-    async def fleet_gas_api(request: Request):
-        stock_of(request)
-        if request.method == "POST":
-            b = await body(request)
-            plate = norm_plate(str(b.get("plate") or ""))[0]
-            if len(plate) < 6:
-                raise Bad("Укажите госномер")
-            kind = b.get("kind") if b.get("kind") in ("", "trailer") else None   # None — как в справочнике
-            raw = str("" if b.get("tank_l") is None else b.get("tank_l")).replace(",", ".").replace(" ", "").replace("\xa0", "")
-            tank = None
-            if raw and not b.get("remove"):
-                try:
-                    tank = float(raw)
-                except ValueError as exc:
-                    raise Bad("Объём цистерны: укажите литры") from exc
-                if not 100 <= tank <= 100000:
-                    raise Bad("Объём цистерны: от 100 до 100 000 л")
-            veh = db.vehicle(plate) or {"plate": plate}
-            if b.get("remove"):
-                db.x("UPDATE vehicles SET gas_fleet=0 WHERE plate=?", (plate,))
-                return JSONResponse({"ok": True, "plate": plate})
-            if kind is None:
-                kind = veh.get("kind") or ""
-            if kind == "tractor" or (veh.get("kind") == "tractor" and kind == ""):
-                raise Bad("Это тягач: газ у него в прицепе — добавьте прицеп-цистерну")
-            veh.update({"kind": kind, "tank_l": round(tank) if tank else veh.get("tank_l"),
-                        "model": text(b.get("model"), "Марка", 80, False) or veh.get("model") or ""})
-            db.save_vehicle(veh)
-            db.x("UPDATE vehicles SET gas_fleet=1 WHERE plate=?", (plate,))
-            return JSONResponse({"ok": True, "plate": plate})
+    async def fleet_rows() -> tuple[list[dict], list[dict]]:
+        """Газовозы для блока «Газовозы»: газ по датчику СУГ сейчас, кто едет; и машины, которые можно добавить."""
         every = [v for v in db.vehicles() if not v.get("blocked")]
         tanks = [v for v in every if v.get("gas_fleet") or v.get("tank_l")]
         shown = {v["plate"] for v in tanks}
@@ -1983,6 +1983,124 @@ def build_routes(ctx, public: bool) -> list[Route]:
                     "scale_l": road["left_l"] if road else None}
         rows = list(await asyncio.gather(*(one(v) for v in tanks)))
         rows.sort(key=lambda r: r["plate"])
+        return rows, choice
+
+    # ---- тревоги по газовозам для логиста: трекер молчит больше часа, газа в цистерне меньше 10 %
+    SILENT_S, LOW_PCT, LOW_OK_PCT = 3600, 10.0, 15.0
+
+    async def check_fleet_alerts() -> int:
+        """Открывает тревогу один раз на случай и сама закрывает, когда всё пришло в норму. Возвращает число открытых."""
+        if not stv.ready():
+            return 0
+        rows, _ = await fleet_rows()
+        now = now_iso()
+        opened = {(r["plate"], r["kind"]): r for r in db.q("SELECT * FROM fleet_alerts WHERE resolved_at IS NULL")}
+        for t in rows:
+            age, pct = t.get("age_s"), t.get("pct")
+            silent = age is not None and age > SILENT_S
+            mins = round(age / 60) if age is not None else 0
+            checks = {
+                "silent": (silent, age is not None and age < 900,
+                           f"Трекер не выходит на связь {mins // 60} ч {mins % 60} мин", age),
+                "low": (pct is not None and not silent and pct < LOW_PCT, pct is not None and pct >= LOW_OK_PCT,
+                        f"В цистерне {fmt_num(pct)} % газа" + (f" (~{t['liters']} л)" if t.get("liters") is not None else ""), pct),
+            }
+            for kind, (bad, ok, text, value) in checks.items():
+                cur = opened.get((t["plate"], kind))
+                if bad and not cur:
+                    db.x("INSERT INTO fleet_alerts(plate, kind, since, text, value) VALUES(?,?,?,?,?)",
+                         (t["plate"], kind, now, text, value))
+                elif bad and cur:
+                    db.x("UPDATE fleet_alerts SET text=?, value=? WHERE id=?", (text, value, cur["id"]))
+                elif cur and ok:
+                    db.x("UPDATE fleet_alerts SET resolved_at=? WHERE id=?", (now, cur["id"]))
+        # газовоз убрали из блока — его тревоги больше не нужны
+        plates = {t["plate"] for t in rows}
+        for (plate, _k), cur in opened.items():
+            if plate not in plates:
+                db.x("UPDATE fleet_alerts SET resolved_at=? WHERE id=?", (now, cur["id"]))
+        return db.q("SELECT COUNT(*) AS n FROM fleet_alerts WHERE resolved_at IS NULL")[0]["n"]
+
+    def fleet_alert_list() -> list[dict]:
+        return db.q("SELECT id, plate, kind, since, text, value FROM fleet_alerts WHERE resolved_at IS NULL AND seen=0 "
+                    "ORDER BY since DESC")
+
+    def alerts_loop():
+        while True:
+            time.sleep(300)
+            try:
+                asyncio.run(check_fleet_alerts())
+            except Exception:  # noqa: BLE001 — нет связи со Ставтрэком: проверим в следующий раз
+                logging.getLogger("logist").warning("проверка газовозов не удалась", exc_info=True)
+
+    if not getattr(ctx, "fleet_alerts_started", False):
+        ctx.fleet_alerts_started = True
+        threading.Thread(target=alerts_loop, name="fleet-alerts", daemon=True).start()
+    ctx.check_fleet_alerts, ctx.tank_cache = check_fleet_alerts, tank_cache
+
+    @handler
+    async def fleet_alert_seen(request: Request):
+        logist_of(request)
+        db.x("UPDATE fleet_alerts SET seen=1 WHERE id=?", (int(request.path_params["aid"]),))
+        return JSONResponse({"ok": True})
+
+    # ---- история назначений: кто на какой машине ездил, кто назначил, сколько рейсов и выгрузок за это время
+    @handler
+    async def assignments_api(request: Request):
+        logist_of(request)
+        start, end = period(request)
+        did = request.query_params.get("driver")
+        args: list = [end + "T23:59:59.999", start]
+        sql = "SELECT * FROM assign_log WHERE at<=? AND (ended_at IS NULL OR ended_at>=?)"
+        if did:
+            sql += " AND driver_id=?"
+            args.append(int(did))
+        out = []
+        now = datetime.now().isoformat(timespec="milliseconds")
+        for r in db.q(sql + " ORDER BY at DESC LIMIT 2000", tuple(args)):
+            upto = r["ended_at"] or now
+            a_, b_ = str(r["at"])[:19], str(upto)[:19]
+            trips = db.q("SELECT COUNT(*) AS n FROM weighings WHERE plate=? AND ts>=? AND ts<=? AND "
+                         "(kind='departure' OR id IN (SELECT w2_id FROM trips WHERE w2_id IS NOT NULL))",
+                         (r["plate"], a_, b_))[0]["n"]
+            un = db.q("SELECT COUNT(*) AS n, COALESCE(SUM(liters), 0) AS l FROM unloads WHERE deleted IS NULL AND driver_id=? "
+                      "AND plate=? AND ts>=? AND ts<=?", (r["driver_id"], r["plate"], a_, b_))[0]
+            out.append({**r, "trips": trips, "unloads": un["n"], "liters": round(un["l"] or 0), "open": r["ended_at"] is None})
+        drivers = db.q("SELECT DISTINCT driver_id AS id, driver AS name FROM assign_log ORDER BY driver")
+        return JSONResponse({"rows": out, "drivers": drivers})
+
+    @handler
+    async def fleet_gas_api(request: Request):
+        stock_of(request)
+        if request.method == "POST":
+            b = await body(request)
+            plate = norm_plate(str(b.get("plate") or ""))[0]
+            if len(plate) < 6:
+                raise Bad("Укажите госномер")
+            kind = b.get("kind") if b.get("kind") in ("", "trailer") else None   # None — как в справочнике
+            raw = str("" if b.get("tank_l") is None else b.get("tank_l")).replace(",", ".").replace(" ", "").replace("\xa0", "")
+            tank = None
+            if raw and not b.get("remove"):
+                try:
+                    tank = float(raw)
+                except ValueError as exc:
+                    raise Bad("Объём цистерны: укажите литры") from exc
+                if not 100 <= tank <= 100000:
+                    raise Bad("Объём цистерны: от 100 до 100 000 л")
+            veh = db.vehicle(plate) or {"plate": plate}
+            if b.get("remove"):
+                db.x("UPDATE vehicles SET gas_fleet=0 WHERE plate=?", (plate,))
+                return JSONResponse({"ok": True, "plate": plate})
+            if kind is None:
+                kind = veh.get("kind") or ""
+            if kind == "tractor" or (veh.get("kind") == "tractor" and kind == ""):
+                raise Bad("Это тягач: газ у него в прицепе — добавьте прицеп-цистерну")
+            veh.update({"kind": kind, "tank_l": round(tank) if tank else veh.get("tank_l"),
+                        "model": text(b.get("model"), "Марка", 80, False) or veh.get("model") or ""})
+            db.save_vehicle(veh)
+            db.x("UPDATE vehicles SET gas_fleet=1 WHERE plate=?", (plate,))
+            return JSONResponse({"ok": True, "plate": plate})
+        rows, choice = await fleet_rows()
         known = [r["liters"] if r["liters"] is not None else r["scale_l"] for r in rows]
         return JSONResponse({"trucks": rows, "sensor": stv.ready(), "choice": choice,
                              "total_l": round(sum(x for x in known if x is not None)),
@@ -2026,8 +2144,13 @@ def build_routes(ctx, public: bool) -> list[Route]:
         else:
             trailer = ""
         now = datetime.now().isoformat(timespec="milliseconds")      # повторное назначение в ту же секунду — тоже новое
+        who = u.get("name") or u["login"]
         db.x("UPDATE drivers SET as_plate=?, as_trailer=?, as_at=?, as_by=? WHERE id=?",
-             (plate, trailer, now, u.get("name") or u["login"], did))      # без машины — снято сейчас
+             (plate, trailer, now, who, did))      # без машины — снято сейчас
+        end_assignment(db, did, now, who, "назначена другая машина" if plate else "снято логистом")
+        if plate:
+            db.x("INSERT INTO assign_log(driver_id, driver, plate, trailer, by, at) VALUES(?,?,?,?,?,?)",
+                 (did, d[0]["name"], plate, trailer, who, now))
         if plate:
             push(did, "Вам назначена машина", plate + (f" + прицеп {trailer}" if trailer else ""))
         return JSONResponse({"ok": True, "plate": plate, "trailer": trailer})
@@ -2897,6 +3020,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/invoices/{uid}/done", invoice_mark_as("done"), methods=["POST"]),
         Route("/api/logist/invoices/{uid}/undo", invoice_mark_as("undo"), methods=["POST"]),
         Route("/api/logist/legs/{tid:int}/done", leg_done, methods=["POST"]),
+        Route("/api/logist/fleet-alerts/{aid:int}/seen", fleet_alert_seen, methods=["POST"]),
+        Route("/api/logist/assignments", assignments_api, methods=["GET"]),
     ]
 
 

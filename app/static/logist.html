@@ -797,7 +797,7 @@ async function render() {
       : manager
         ? [['', [['home', 'Сводка'], ['notices', badge], ['report', 'Выгрузки']]], ['Настройки', [['logists', 'Мой пароль']]]]
         : [['', [['today', 'Сегодня'], ['dispatch', 'Диспетчерская'], ['requests', 'Заявки amoCRM'], ['notices', badge], ['bases', 'Базы и остатки'], ['map', 'Карта'], ['orders', 'Заказы'], ['home', 'Сводка']]],
-          ['Учёт', [['report', 'Выгрузки'], ['gascar', 'Газ по машинам'], ['refuels', 'Дозаправки газом'], ['legs', 'Сверка с весами'], ['weighings', 'Взвешивания']]],
+          ['Учёт', [['report', 'Выгрузки'], ['gascar', 'Газ по машинам'], ['refuels', 'Дозаправки газом'], ['legs', 'Сверка с весами'], ['weighings', 'Взвешивания'], ['assignments', 'История назначений']]],
           ['Настройки', [['logists', 'Мой пароль']]]];      // раздел «Клиенты» пока скрыт
     const tabs = groups.flatMap(([, items]) => items);
     if (tab === 'search' && me.role === 'logist') tabs.push(['search', 'Поиск: ' + searchQ]);
@@ -833,7 +833,7 @@ async function render() {
           el('span', { class: 'nm' }, el('b', null, me.name || me.login),
             el('button', { id: 'logout', onclick: logout }, 'Выйти (' + me.login + ')')),
           el('button', { class: 'out', 'aria-label': 'Выйти', title: 'Выйти', onclick: logout }, navIcon('logout', 'bi')))));
-    const body = await ({ home: renderHome, notices: renderNotices, map: renderMap, orders: renderOrders, requests: renderRequests, bases: renderBases, gascar: renderGasCar, today: renderToday, dispatch: renderDispatch, search: renderSearch, refuels: renderRefuels, amocrm: renderAmo, report: renderReport, legs: renderLegs, weighings: renderWeighings, clients: renderClients, drivers: renderDrivers, logists: renderLogists, stavtrack: renderStavtrack, routing: renderRouting, driverapp: renderDriverApp })[tab]();
+    const body = await ({ home: renderHome, notices: renderNotices, map: renderMap, orders: renderOrders, requests: renderRequests, bases: renderBases, gascar: renderGasCar, today: renderToday, dispatch: renderDispatch, search: renderSearch, refuels: renderRefuels, amocrm: renderAmo, report: renderReport, legs: renderLegs, weighings: renderWeighings, clients: renderClients, drivers: renderDrivers, logists: renderLogists, stavtrack: renderStavtrack, routing: renderRouting, driverapp: renderDriverApp, assignments: renderAssignments })[tab]();
     if (run !== renderCount) return;
     view.className = 'app';
     // шапка с картинкой: заголовок и пояснение страницы поверх
@@ -1174,6 +1174,13 @@ async function renderNotices() {
         el('tbody', null, data.failed_orders.map((o) => el('tr', null, el('td', null, o.day.split('-').reverse().join('.')), el('td', null, el('b', null, o.client)), el('td', null, o.driver),
           el('td', null, el('span', { class: 'badge b-bad' }, o.reason)),
           el('td', null, el('button', { onclick: act(`/api/logist/orders/${o.id}/seen`) }, 'Разобрано')))))))) : null,
+    (data.fleet_alerts || []).length ? sect('fleet-alerts', 'truck', 'Газовозы: нужно внимание', el('small', null, 'Проверяется каждые 5 минут; когда всё в норме — тревога снимается сама'),
+      el('div', { class: 'scroll' }, el('table', null,
+        el('thead', null, el('tr', null, ['С какого времени', 'Газовоз', 'Что случилось', ''].map((t) => el('th', null, t)))),
+        el('tbody', null, data.fleet_alerts.map((a) => el('tr', { 'data-alert': a.kind },
+          el('td', null, when(a.since)), el('td', null, el('b', null, a.plate)),
+          el('td', null, el('span', { class: 'badge b-bad' }, a.kind === 'low' ? 'Мало газа' : 'Трекер молчит'), ' ', a.text),
+          el('td', null, el('button', { onclick: act(`/api/logist/fleet-alerts/${a.id}/seen`) }, 'Разобрано')))))))) : null,
     data.new_clients.length ? sect('new-clients', 'userplus', 'Новые клиенты от водителей', el('small', null, 'Проверьте: если это юрлицо, по выгрузкам появится напоминание о счёте'),
       el('div', { class: 'actions chips-row' }, data.new_clients.map((n) => el('button', { onclick: () => editClient(refs.clients.find((c) => c.id === n.id)) }, navIcon('user', 'bi'), n.name)))) : null,
     me.role === 'manager' ? null : sect('bad-legs', 'legs', 'Расхождения с весами',
@@ -1383,7 +1390,7 @@ const NAV_ICONS = {
   map: 'M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21zM12 12a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
   orders: 'M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01', home: 'M12 3a9 9 0 1 0 9 9h-9zM15 3.5A9 9 0 0 1 20.5 9H15z',
   report: 'M4 20V10M10 20V4M16 20v-7M2 20h20', refuels: 'M4 20V5a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 5v15M3 20h12M6.5 8h5M14 9h2.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0V8l-3-3',
-  legs: 'M12 4v16M5 8h14M5 8l-3 6a3 3 0 0 0 6 0zM19 8l-3 6a3 3 0 0 0 6 0zM8 20h8', weighings: 'M4 19h16M6.5 19 8 12h8l1.5 7M12 12V6M8.5 6h7',
+  legs: 'M12 4v16M5 8h14M5 8l-3 6a3 3 0 0 0 6 0zM19 8l-3 6a3 3 0 0 0 6 0zM8 20h8', weighings: 'M4 19h16M6.5 19 8 12h8l1.5 7M12 12V6M8.5 6h7', assignments: 'M9 4h6v3H9zM7 5H5v16h14V5h-2M12 12a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM8.5 17a3.5 3.5 0 0 1 7 0',
   logists: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 4.6 15H4.5a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 2.9-1.2V4a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.1a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.6 1z',
   drivers: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0', amocrm: 'M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1',
   stavtrack: 'M12 14l4-4M4 18a9 9 0 1 1 16 0', routing: 'M4 11 20 4l-7 16-2-7z', driverapp: 'M7 2h10v20H7zM11 18h2',
@@ -2493,6 +2500,36 @@ async function renderGasCar() {
 }
 
 // ----- заправки -----
+// ----- история назначений: кто на какой машине ездил, кто назначил и почему снято
+const asgFilter = { from: today, to: today, driver: '' };
+async function renderAssignments() {
+  const r = await api('/api/logist/assignments?' + query(asgFilter));
+  const set = (key) => (e) => { asgFilter[key] = e.target.value; render(); };
+  const all = asgFilter.from === '2000-01-01';
+  const T = r.rows.reduce((a, x) => ({ trips: a.trips + x.trips, unloads: a.unloads + x.unloads, liters: a.liters + x.liters }), { trips: 0, unloads: 0, liters: 0 });
+  return el('div', null,
+    el('p', { class: 'note' }, 'Каждое назначение логиста: водитель, машина и прицеп, кто назначил и когда снято. Назначение снимается само, когда машина вернулась на базу после рейса; рейсы и выгрузки посчитаны за время назначения.'),
+    el('div', { class: 'controls page-ctl' },
+      el('label', { class: 'dp' }, 'Водитель', el('select', { id: 'asg-driver', onchange: set('driver') },
+        el('option', { value: '' }, 'Все водители'), r.drivers.map((d) => el('option', { value: d.id, selected: String(d.id) === String(asgFilter.driver) }, d.name)))),
+      datePill('С даты', asgFilter.from, set('from'), 'asg-from'), datePill('По дату', asgFilter.to, set('to'), 'asg-to'),
+      el('button', { class: 'gc-all', id: 'asg-all', 'aria-pressed': String(all),
+        onclick: () => { asgFilter.from = all ? today : '2000-01-01'; asgFilter.to = today; render(); } }, 'За всё время')),
+    el('section', { class: 'card l-card' }, el('div', { class: 'card-h' }, el('h2', null, navIcon('truck', 'hi'), 'Назначения'),
+      r.rows.length ? el('small', null, `${r.rows.length} назначений · рейсов ${T.trips} · выгрузок ${T.unloads} · слито ${fmt(T.liters)} л`) : null),
+      r.rows.length ? el('div', { class: 'scroll' }, el('table', { id: 'asg-table' },
+        el('thead', null, el('tr', null, ['Водитель', 'Машина', 'Назначил', 'С', 'По', 'Почему снято'].map((t) => el('th', null, t)),
+          ['Рейсов', 'Выгрузок', 'Слито, л'].map((t) => el('th', { class: 'num' }, t)))),
+        el('tbody', null, r.rows.map((x) => el('tr', { 'data-open': String(x.open) },
+          el('td', null, el('b', null, x.driver)),
+          el('td', null, x.plate, x.trailer ? el('small', { style: 'display:block' }, 'прицеп ' + x.trailer) : null),
+          el('td', null, x.by || '—'), el('td', null, when(x.at)),
+          el('td', null, x.open ? el('span', { class: 'badge b-go' }, 'едет сейчас') : when(x.ended_at)),
+          el('td', null, x.open ? '' : [x.end_reason, x.end_by ? el('small', { style: 'display:block' }, x.end_by) : null]),
+          el('td', { class: 'num' }, fmt(x.trips)), el('td', { class: 'num' }, fmt(x.unloads)), el('td', { class: 'num' }, el('b', null, fmt(x.liters))))))))
+        : el('div', { class: 'empty-state small' }, emptyTruck(), el('p', null, 'За эти дни назначений не было. Назначают машину в «Диспетчерской».'))));
+}
+
 const refuelFilter = { from: today, to: today };
 async function renderRefuels() {
   const [r, stations] = await Promise.all([api('/api/logist/refuels?' + query(refuelFilter)), api('/api/logist/stations')]);

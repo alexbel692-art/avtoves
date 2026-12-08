@@ -683,6 +683,7 @@ class FakeWiaFleet:
         from starlette.routing import Route
         self.fuel = 400.0
         self.age_min = 0
+        self.lpg = 63.46
         self.expire_once = False
         self.logins = 0
 
@@ -732,7 +733,7 @@ class FakeWiaFleet:
             other = {"deviceId": 12, "deviceTime": "2026-01-01T00:00:00Z", "latitude": 45.3, "longitude": 42.5,
                      "sensorsAttributes": {}}
             barrel = {"deviceId": 13, "deviceTime": mine["deviceTime"], "latitude": 45.04, "longitude": 41.97,
-                      "sensorsAttributes": {"Уровень ППМ": 63.46, "Плотность": -6.8e26, "user_param4_4": 1}}
+                      "sensorsAttributes": {"Уровень ППМ": self.lpg, "Плотность": -6.8e26, "user_param4_4": 1}}
             if "deviceIds" not in request.query_params:
                 return JSONResponse([mine, other, barrel])
             if request.query_params["deviceIds"] == "13":
@@ -1870,6 +1871,35 @@ def test_assignment_released_after_trip(env):
     assert names()["М222ММ77"] == ""
     # в отчётах водитель остался
     assert ctx.db.q("SELECT COUNT(*) AS n FROM weighings WHERE plate='М222ММ77' AND driver_id=?", (me["id"],))[0]["n"] == 3
+    # история назначений: кто, на чём, кто назначил, почему снято, сколько рейсов
+    h = call(public, "/api/logist/assignments?from=2000-01-01&to=2100-01-01", token=logist)[1]
+    row = next(x for x in h["rows"] if x["plate"] == "М222ММ77")
+    assert row["driver"] == drv["name"] and row["by"] and not row["open"]
+    assert row["end_reason"].startswith("рейс закрыт") and row["trips"] == 1
+    assert drv["name"] in [d["name"] for d in h["drivers"]]
+    # новое назначение — открытая строка; переназначение закрывает её с причиной
+    call(public, f"/api/logist/drivers/{me['id']}/vehicle", "POST", {"plate": "М333ММ77"}, logist)
+    call(public, f"/api/logist/drivers/{me['id']}/vehicle", "POST", {"plate": "М222ММ77"}, logist)
+    rows = call(public, f"/api/logist/assignments?from=2000-01-01&to=2100-01-01&driver={me['id']}", token=logist)[1]["rows"]
+    assert rows[0]["plate"] == "М222ММ77" and rows[0]["open"]
+    assert rows[1]["plate"] == "М333ММ77" and rows[1]["end_reason"] == "назначена другая машина"
+    from playwright.sync_api import expect, sync_playwright
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 1366, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(public + "/logist#assignments")
+        page.fill("#l-login", "olga")
+        page.fill("#l-pass", "parol-logista")
+        page.click("#l-enter")
+        page.click("nav [data-tab=assignments]")
+        expect(page.locator("#asg-table")).to_contain_text("едет сейчас")
+        page.click("#asg-all")
+        expect(page.locator("#asg-table")).to_contain_text("рейс закрыт")
+        page.screenshot(path=SHOTS / "assignments.png")
+        browser.close()
+    assert errors == []
 
 
 def test_stock_cabinet_balances_and_movement(env):
@@ -2014,3 +2044,48 @@ def test_gas_fleet_seeded_with_all_vehicles(tmp_path):
     assert [v["plate"] for v in db.vehicles() if v["gas_fleet"]] == ["АВ123477", "В766КО790"]
     db.x("UPDATE vehicles SET gas_fleet=0")
     assert not [v for v in DB(path).vehicles() if v["gas_fleet"]]     # только один раз
+
+
+def test_fleet_alerts_for_logist(env):
+    """Уведомления логисту: трекер газовоза молчит больше часа, газа в цистерне меньше 10 %; сами снимаются."""
+    import asyncio
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    fake = FakeWiaFleet()
+    call(public, "/api/logist/stavtrack", "POST", {"enabled": True, "url": fake.url, "email": "ves@example.ru", "password": "st-parol",
+                                                   "fuel_density": "0,84", "max_age_min": 15}, ctx.admin)
+    ctx.db.save_vehicle({"plate": "АВ123477", "kind": "trailer", "tank_l": 45000})
+
+    def check(**kw):
+        for k, v in kw.items():
+            setattr(fake, k, v)
+        ctx.tank_cache.clear()
+        asyncio.run(ctx.check_fleet_alerts())
+        return {a["kind"]: a for a in call(public, "/api/logist/notices", token=logist)[1]["fleet_alerts"]}
+
+    assert check() == {}
+    low = check(lpg=6.4)
+    assert set(low) == {"low"} and "6,4 %" in low["low"]["text"]
+    assert set(check(lpg=12)) == {"low"}                                          # между 10 и 15 % тревога держится
+    assert check(lpg=40) == {}                                                   # газа снова много — снята сама
+    silent = check(age_min=95)
+    assert set(silent) == {"silent"} and "1 ч 35 мин" in silent["silent"]["text"]
+    before = call(public, "/api/logist/me", token=logist)[1]["notices"]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 1366, "height": 900})
+        page.goto(public + "/logist#notices")
+        page.fill("#l-login", "olga")
+        page.fill("#l-pass", "parol-logista")
+        page.click("#l-enter")
+        page.click("nav [data-tab=notices]")
+        box = page.locator("#fleet-alerts")
+        expect(box).to_contain_text("АВ123477")
+        expect(box).to_contain_text("Трекер молчит")
+        page.screenshot(path=SHOTS / "fleet-alerts.png")
+        box.locator("button:has-text('Разобрано')").click()
+        expect(page.locator("#fleet-alerts")).to_have_count(0)
+        browser.close()
+    assert call(public, "/api/logist/me", token=logist)[1]["notices"] == before - 1
+    assert check() == {}                                     # разобрано — не всплывает снова, пока трекер молчит
+    fake.server.should_exit = True
