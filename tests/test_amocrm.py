@@ -299,7 +299,7 @@ def test_amocrm_requests_in_browser(env):
 
         # Завтрашний день — одна заявка
         page.click(".req-days button >> nth=1")
-        expect(page.locator("#requests tbody tr")).to_have_count(1)
+        expect(page.locator("#requests tbody tr[data-lead]")).to_have_count(1)
         expect(page.locator("#requests")).to_contain_text("Истринский")
         browser.close()
     assert errors == []
@@ -552,16 +552,23 @@ def test_driver_colors_seal_and_warranty(env):
         expect(desk.locator("nav button[data-tab='clients']")).to_have_count(0)      # раздел «Клиенты» скрыт
         # Клик по водителю — только его заявки на день; ещё клик или «Все водители» — снова все
         desk.click("#drv-legend button[data-driver='1']")
-        expect(desk.locator("#requests tbody tr")).to_have_count(2)
+        expect(desk.locator("#requests tbody tr[data-lead]")).to_have_count(2)
         expect(desk.locator("tr[data-lead='70000102']")).to_have_count(0)
         expect(desk.locator("#drv-picked")).to_contain_text("Иванов Сергей: заявок на")
         expect(desk.locator("#drv-picked")).to_contain_text("осталось сделать: 1")
         expect(desk.locator("#drv-legend button[data-driver='1']")).to_have_attribute("aria-pressed", "true")
         desk.screenshot(path=SHOTS / "amocrm-driver-filter.png", full_page=True)
         desk.click("#drv-all")
-        expect(desk.locator("#requests tbody tr")).to_have_count(3)
+        expect(desk.locator("#requests tbody tr[data-lead]")).to_have_count(3)
+        # заявки по районам: заголовок района, районы по алфавиту, без района — в конце
+        tables = desk.locator("table#requests").evaluate_all(
+            "ts => ts.map(t => [...t.querySelectorAll('tr.dist-h')].map(r => r.dataset.district))")
+        assert any(tables)
+        for dists in tables:                                  # в каждой базе — своя сортировка
+            assert dists == sorted([d for d in dists if d], key=str.casefold) + [d for d in dists if not d]
+            assert len(dists) == len(set(dists))
         desk.click("#drv-legend button[data-driver='2']")
-        expect(desk.locator("#requests tbody tr")).to_have_count(1)
+        expect(desk.locator("#requests tbody tr[data-lead]")).to_have_count(1)
         desk.click("#drv-legend button[data-driver='2']")
         expect(desk.locator("#drv-picked")).to_have_count(0)
         expect(desk.locator("tr[data-lead='70000101']")).to_contain_text("пломба № ГП 004512, талон выдан")

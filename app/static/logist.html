@@ -130,6 +130,11 @@ button.tile:hover { border-color:var(--accent); }
 .fleet-sum { display:flex; gap:18px; align-items:center; flex-wrap:wrap; color:var(--muted); font-size:14px; } .fleet-sum b { color:var(--ink); font-size:16px; }
 .fleet-sum button svg.bi { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:2.2; vertical-align:-3px; margin-right:6px; }
 .tanks.trucks { grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); }
+#requests tr.dist-h td { background:rgba(56,140,255,.08); padding:7px 12px; font-size:13px; color:var(--muted); }
+#requests tr.dist-h b { color:var(--text, inherit); margin-left:4px; } #requests tr.dist-h .ri { vertical-align:-3px; }
+.tank-card .add-tank { display:inline-flex; align-items:center; gap:6px; } .tank-card .add-tank svg { width:16px !important; height:16px !important; max-width:16px; margin:0; }
+.base-tanks { display:grid; grid-template-columns:repeat(var(--n),1fr); gap:6px; align-items:end; }
+.base-tanks .bt { text-align:center; background:none; border:0; padding:0; color:inherit; font:inherit; } .base-tanks button.bt { cursor:pointer; border-radius:12px; } .base-tanks button.bt:hover { background:rgba(56,140,255,.08); } .base-tanks .tk text { font-size:52px; } .base-tanks small { display:block; color:var(--muted); font-size:12px; line-height:1.35; } .base-tanks small span { display:block; }
 .truck-card .tk { max-width:300px; } .truck-card .tk text { font-size:36px; } .truck-card .tk text.nocap { font-size:20px; }
 .truck-card .s.stale { color:#ffb020; } .truck-card .s.why { color:var(--muted); }
 .truck-card .rm { background:none; border:0; color:var(--muted); cursor:pointer; font-size:12px; margin-left:auto; }
@@ -1828,9 +1833,20 @@ async function renderRequests() {
   const focusBase = baseSum.find((x) => x.b === reqBase) || baseSum[0];
   const rk = (icon, v, k, cls, extra) => el('div', Object.assign({ class: 'rk' + (cls ? ' ' + cls : '') }, extra || {}), el('span', { class: 'rk-i' }, navIcon(icon)),
     el('div', null, el('div', { class: 'v' }, v), el('div', { class: 'k' }, k)));
+  // заявки по районам: район по алфавиту (без района — в конце), внутри — шоссе и клиент
+  const byDistrict = (rows) => {
+    const key = (l) => (l.district || '').trim();
+    const sorted = rows.slice().sort((x, y) => (key(x) === '') - (key(y) === '') || key(x).localeCompare(key(y), 'ru')
+      || (x.highway || '').localeCompare(y.highway || '', 'ru') || (x.client || '').localeCompare(y.client || '', 'ru'));
+    const out = [];
+    for (const l of sorted) { const last = out[out.length - 1]; if (last && last[0] === key(l)) last[1].push(l); else out.push([key(l), [l]]); }
+    return out;
+  };
   const table = (rows) => el('div', { class: 'scroll req-card' }, el('table', { id: 'requests' },
     el('thead', null, el('tr', null, ['Район и шоссе', 'Объём', 'Клиент / Телефон', 'Менеджер', 'Особые условия', 'Водитель и газовоз', 'Статус', ''].map((t) => el('th', null, t)))),
-    el('tbody', null, rows.map((l) => el('tr', { class: active(l) ? (l.color ? 'drv' : null) : 'free', style: l.color ? '--drv:' + l.color : null, 'data-lead': l.lead_id },
+    el('tbody', null, byDistrict(rows).flatMap(([dist, list]) => [el('tr', { class: 'dist-h', 'data-district': dist },
+      el('td', { colspan: 8 }, navIcon('mpin', 'ri'), el('b', null, dist || 'Район не указан'), el('span', null, ` · заявок: ${list.length} · ${fmt(sumL(list))} л`)))]
+      .concat(list.map((l) => el('tr', { class: active(l) ? (l.color ? 'drv' : null) : 'free', style: l.color ? '--drv:' + l.color : null, 'data-lead': l.lead_id },
       el('td', { class: 'dist' }, el('div', { class: 'dist-in' }, navIcon('mpin', 'pin-i'), el('div', null, el('b', null, l.district), l.highway ? el('small', null, l.highway) : null))),
       el('td', { class: 'vol' }, l.liters ? [el('b', null, fmt(l.liters) + ' л'), el('span', { class: 'vbar' }, el('i', { style: `width:${Math.max(4, l.liters / maxL * 100)}%` }))] : el('span', { class: 'bad' }, 'нет')),
       el('td', { class: 'who' }, el('div', null, l.client), l.address ? el('small', null, l.address) : null, el('div', { class: 'phone' }, phones(l.phone))),
@@ -1838,7 +1854,7 @@ async function renderRequests() {
       el('td', { class: 'cond' }, l.conditions ? el('span', { class: 'cond-t' }, navIcon('chat', 'ri'), el('span', null, l.conditions)) : el('span', { class: 'dash-' }, '—')),
       el('td', { class: 'drvsel' }, driverCell(l), l.plate ? el('div', { class: 'plate' }, l.plate) : null),
       el('td', { class: 'state' }, state(l)),
-      el('td', { class: 'ext' }, l.url ? el('a', { href: l.url, target: '_blank', rel: 'noopener', title: 'Открыть в amoCRM', 'aria-label': 'Открыть в amoCRM' }, navIcon('ext', 'ri')) : null))))));
+      el('td', { class: 'ext' }, l.url ? el('a', { href: l.url, target: '_blank', rel: 'noopener', title: 'Открыть в amoCRM', 'aria-label': 'Открыть в amoCRM' }, navIcon('ext', 'ri')) : null))))))));
   return el('div', null,
     !a.ready ? el('p', { class: 'note', id: 'req-off' }, 'amoCRM не подключён. Подключает администратор: «Подключения → amoCRM».')
       : el('p', { class: 'note', id: 'req-state' }, 'Заявки приходят из amoCRM сами' + (a.last_sync ? ', последнее обновление ' + when(a.last_sync) : '') + '. Выберите водителя — заявка сразу уйдёт ему в приложение.'),
@@ -2316,18 +2332,28 @@ async function renderBases() {
   };
   const setup = () => form('Базы и весы', [
     { name: 'scale', label: 'Весы АвтоВес стоят на базе', value: scaleBase ? scaleBase.id : '', options: [{ value: '', label: 'Не выбрано' }].concat(active.map((b) => ({ value: b.id, label: b.name }))) },
-    ...active.map((b) => ({ name: 'cap_' + b.id, label: `Объём ёмкостей на базе ${b.name}, л (для процента заполнения)`, value: b.capacity_l ? String(Math.round(b.capacity_l)) : '', inputmode: 'decimal' })),
+    ...active.map((b) => ({ name: 'cap_' + b.id, label: `Ёмкости на базе ${b.name}: объём каждой, л, через запятую`, value: b.tanks || (b.capacity_l ? String(Math.round(b.capacity_l)) : ''), inputmode: 'decimal' })),
     { name: 'add', label: 'Добавить базу (название, если нужно)', maxlength: 60 },
   ], 'Сохранить', async (v) => {
     for (const b of active) {
       const cap = (v['cap_' + b.id] || '').trim();
-      const was = b.capacity_l ? String(Math.round(b.capacity_l)) : '';
-      if (cap !== was) await api('/api/logist/bases', 'POST', { id: b.id, name: b.name, capacity_l: cap || null });
+      const was = b.tanks || (b.capacity_l ? String(Math.round(b.capacity_l)) : '');
+      if (cap !== was) await api('/api/logist/bases', 'POST', { id: b.id, name: b.name, tanks: cap });
     }
     if (v.scale) { const b = active.find((x) => String(x.id) === v.scale); await api('/api/logist/bases', 'POST', { id: b.id, name: b.name, scale: true }); }
     else if (scaleBase) await api('/api/logist/bases', 'POST', { id: scaleBase.id, name: scaleBase.name, scale: false });
     if (v.add.trim()) await api('/api/logist/bases', 'POST', { name: v.add.trim() });
   });
+  // ёмкости базы: добавляются по одной по мере роста базы, каждую можно изменить или убрать
+  const caps = (b) => (b.tanks || []).map((t) => Math.round(t.capacity_l));
+  const saveTanks = (b, list) => api('/api/logist/bases', 'POST', { id: b.id, name: b.name, tanks: list.join(', ') });
+  const addTank = (b) => form(`Новая ёмкость на базе ${b.name}`, [
+    { name: 'cap', label: 'Объём ёмкости, литров', inputmode: 'numeric' },
+  ], 'Добавить ёмкость', (v) => saveTanks(b, caps(b).concat([v.cap.replace(/\s/g, '') || 'нет'])));
+  const editTank = (b, i) => form(`Ёмкость ${i + 1} на базе ${b.name}`, [
+    { name: 'cap', label: 'Объём ёмкости, литров', value: String(caps(b)[i]), inputmode: 'numeric' },
+    { name: 'drop', label: 'Что сделать', value: '', options: [{ value: '', label: 'Сохранить объём' }, { value: '1', label: 'Убрать ёмкость с базы' }] },
+  ], 'Сохранить', (v) => saveTanks(b, v.drop ? caps(b).filter((_, j) => j !== i) : caps(b).map((c, j) => (j === i ? v.cap.replace(/\s/g, '') || 'нет' : c))));
   const st = r.stats;
   const allTime = baseMonth === 'all';
   const canEdit = me.role === 'logist';
@@ -2336,10 +2362,16 @@ async function renderBases() {
   const dayLabel = (d) => (allTime ? new Date(d + '-01T12:00').toLocaleString('ru-RU', { month: 'short', year: 'numeric' }) : d.slice(8, 10) + '.' + d.slice(5, 7));
   const tankCard = (b, opt) => el('div', { class: 'tank-card' + (opt.total ? ' total' : ''), 'data-base': opt.total ? null : b.id, id: opt.total ? 'base-total' : null },
     el('div', { class: 'tn' }, el('span', null, opt.name), b.scale ? el('span', { class: 'tag' }, 'весы АвтоВес') : null),
-    tankSvg(b.pct),
+    !opt.total && b.tanks && b.tanks.length
+      ? el('div', { class: 'base-tanks', style: `--n:${b.tanks.length}` }, b.tanks.map((t, i) => el(canEdit ? 'button' : 'div', { class: 'bt', 'data-tank': i + 1,
+          title: canEdit ? 'Изменить или убрать ёмкость' : null, onclick: canEdit ? () => editTank(b, i) : null },
+          tankSvg(b.pct), el('small', null, el('b', null, `Ёмкость ${i + 1}`), ` · ${fmt(Math.round(t.capacity_l))} л`,
+            t.liters !== null ? el('span', null, ` ≈ ${fmt(t.liters)} л`) : null))))
+      : tankSvg(b.pct),
     el('div', { class: 'amt' }, el('span', { class: 'v' }, fmt(opt.total ? b.total : b.liters) + ' л'), b.capacity_l ? ' из ' + fmt(Math.round(b.capacity_l)) + ' л' : null),
+    !opt.total && b.tanks && b.tanks.length > 1 ? el('div', { class: 's' }, `${b.tanks.length} ёмкости; по ёмкостям — пропорционально объёму, датчиков в них нет`) : null,
     el('div', { class: 's' + (opt.bad ? ' bad' : '') }, opt.sub),
-    canEdit && !opt.total && !b.capacity_l ? el('button', { class: 'setcap', onclick: setup }, 'Указать объём ёмкостей') : null);
+    canEdit && !opt.total ? el('button', { class: 'setcap add-tank', onclick: () => addTank(b) }, b.tanks && b.tanks.length ? '+ Добавить ёмкость' : '+ Указать ёмкости') : null);
   const icoBtn = (id, ico, label, onclick, primary) => el('button', { id, class: primary ? 'primary' : null, onclick }, navIcon(ico, 'bi'), label);
   return el('div', null,
     el('p', { class: 'note' }, 'Остаток = остаток по замеру + приход по накладным − отгружено в газовозы. ' +

@@ -12,6 +12,7 @@
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime
 
 SCHEMA = """
@@ -38,6 +39,7 @@ CREATE TABLE IF NOT EXISTS base_moves (
 CREATE INDEX IF NOT EXISTS ix_base_moves ON base_moves(base_id, ts);
 """
 DEFAULT_BASES = ("Онуфриево", "Мотяково")
+DEFAULT_TANKS = {"Мотяково": (30000, 85000), "Онуфриево": (36000, 38000)}
 KINDS = {"receipt": "Приход", "count": "Остаток по замеру", "loading": "Отгрузка в газовоз", "adjust": "Поправка"}
 
 
@@ -46,10 +48,29 @@ def init(db):
         db.conn.executescript(SCHEMA)
         if "capacity_l" not in {r[1] for r in db.conn.execute("PRAGMA table_info(bases)")}:
             db.conn.execute("ALTER TABLE bases ADD COLUMN capacity_l REAL")
+        if "tanks" not in {r[1] for r in db.conn.execute("PRAGMA table_info(bases)")}:
+            # ёмкости базы: объёмы через запятую, л. Общий объём базы — их сумма
+            db.conn.execute("ALTER TABLE bases ADD COLUMN tanks TEXT NOT NULL DEFAULT ''")
         if not db.conn.execute("SELECT 1 FROM bases LIMIT 1").fetchone():
             for name in DEFAULT_BASES:
                 db.conn.execute("INSERT INTO bases(name) VALUES(?)", (name,))
+        # ёмкости на базах (со слов заказчика); ставятся один раз, дальше логист меняет их в «Базы и весы»
+        if not db.conn.execute("SELECT 1 FROM kv WHERE key='base_tanks_init'").fetchone():
+            for name, tanks in DEFAULT_TANKS.items():
+                db.conn.execute("UPDATE bases SET tanks=?, capacity_l=? WHERE name=? AND tanks=''",
+                                (",".join(str(t) for t in tanks), sum(tanks), name))
+            db.conn.execute("INSERT INTO kv(key, value) VALUES('base_tanks_init', '1')")
         db.conn.commit()
+
+
+def tank_list(text) -> list[float]:
+    """«30000, 85 000» → [30000.0, 85000.0]."""
+    out = []
+    for part in re.split(r"[;,+\n]+", str(text or "")):
+        part = part.replace(" ", "").replace("\xa0", "").replace(",", ".")
+        if part:
+            out.append(float(part))
+    return out
 
 
 def scale_loadings(db, density: float, start: str = "", end: str = "9999") -> list[dict]:
@@ -90,8 +111,12 @@ def balances(db, density: float) -> dict:
         start = count[0]["liters"] if count else 0.0
         liters = round(start + received - loaded + adjust)
         cap = b.get("capacity_l")
-        out.append({"id": b["id"], "name": b["name"], "scale": bool(b["scale"]), "capacity_l": cap,
-                    "pct": round(max(0, liters) / cap * 100, 1) if cap else None,
+        pct = round(max(0, liters) / cap * 100, 1) if cap else None
+        # по ёмкостям — пропорционально объёму: датчиков в ёмкостях нет, остаток известен по базе целиком
+        tanks = [{"capacity_l": t, "liters": round(t * pct / 100) if pct is not None else None}
+                 for t in tank_list(b.get("tanks"))]
+        out.append({"id": b["id"], "name": b["name"], "scale": bool(b["scale"]), "capacity_l": cap, "tanks": tanks,
+                    "pct": pct,
                     "liters": liters,
                     "count_l": round(start) if count else None, "count_ts": since or None,
                     "received_l": round(received), "loaded_l": round(loaded), "adjust_l": round(adjust)})

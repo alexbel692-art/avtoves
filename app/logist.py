@@ -2287,8 +2287,18 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 db.x("UPDATE bases SET name=?, active=? WHERE id=?", (name, int(b.get("active", True) is not False), bid))
             else:
                 bid = db.x("INSERT INTO bases(name) VALUES(?)", (name,))
-            if "capacity_l" in b:
+            if "tanks" in b:
+                try:
+                    tanks = gas_bases.tank_list(b.get("tanks"))
+                except ValueError as exc:
+                    raise Bad("Ёмкости: укажите объёмы в литрах через запятую, например 30000, 85000") from exc
+                if any(not 100 <= t <= 10_000_000 for t in tanks) or len(tanks) > 20:
+                    raise Bad("Ёмкости: укажите объёмы в литрах через запятую, например 30000, 85000")
+                db.x("UPDATE bases SET tanks=?, capacity_l=? WHERE id=?",
+                     (", ".join(str(round(t)) for t in tanks), sum(tanks) or None, bid))
+            elif "capacity_l" in b:
                 cap = b.get("capacity_l")
+                db.x("UPDATE bases SET tanks='' WHERE id=?", (bid,))
                 try:
                     cap = float(str(cap).replace(",", ".").replace(" ", "")) if cap not in (None, "") else None
                 except ValueError as exc:
@@ -2507,7 +2517,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
                     "d.color AS dcolor, un.liters AS fact, un.id AS unload_id, (un.seal_photo<>'') AS seal_photo, "
                     "un.paid, un.seal, un.warranty, un.plate AS fact_plate, ul.pct AS lpg_pct FROM amo_leads a LEFT JOIN orders o ON o.id=a.order_id LEFT JOIN drivers d ON d.id=o.driver_id "
                     "LEFT JOIN unloads un ON un.id=o.unload_id LEFT JOIN unload_lpg ul ON ul.unload_id=un.id WHERE a.day=? AND a.lost=0 "
-                    "ORDER BY a.base, a.highway, a.district, a.lead_id", (day,))
+                    "ORDER BY a.base, a.district='', a.district, a.highway, a.lead_id", (day,))
         drivers = []
         for d in db.q("SELECT * FROM drivers WHERE active=1 AND login<>'' ORDER BY name"):
             plate, trailer = combo_of(d)

@@ -1628,6 +1628,7 @@ def test_gas_stock_on_bases(env):
         page.fill(f"dialog input[name=cap_{ids['Онуфриево']}]", "210000")
         page.fill(f"dialog input[name=cap_{ids['Мотяково']}]", "100000")
         page.click("dialog button[type=submit]")
+        expect(page.locator(f"[data-base='{ids['Онуфриево']}'] svg.tk")).to_have_count(1)       # одна ёмкость вместо двух
         expect(page.locator(f"[data-base='{ids['Онуфриево']}'] svg.tk")).to_have_attribute("aria-label", "заполнено на 50 %")
         expect(page.locator("#base-total svg.tk text")).to_have_text("47%")
         page.screenshot(path=SHOTS / "bases.png", full_page=True)
@@ -2089,3 +2090,50 @@ def test_fleet_alerts_for_logist(env):
     assert call(public, "/api/logist/me", token=logist)[1]["notices"] == before - 1
     assert check() == {}                                     # разобрано — не всплывает снова, пока трекер молчит
     fake.server.should_exit = True
+
+
+def test_base_tanks(env):
+    """На базах несколько ёмкостей: Мотяково 30 000 + 85 000 л, Онуфриево 36 000 + 38 000 л; логист их меняет."""
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    r = call(public, "/api/logist/bases", token=logist)[1]
+    now = {b["name"]: b for b in r["now"]["bases"]}
+    assert [t["capacity_l"] for t in now["Мотяково"]["tanks"]] == [30000, 85000] and now["Мотяково"]["capacity_l"] == 115000
+    assert [t["capacity_l"] for t in now["Онуфриево"]["tanks"]] == [36000, 38000] and now["Онуфриево"]["capacity_l"] == 74000
+    mot = now["Мотяково"]
+    call(public, "/api/logist/bases/moves", "POST", {"kind": "count", "base_id": mot["id"], "amount": "57500", "unit": "l"}, logist)
+    mot = {b["name"]: b for b in call(public, "/api/logist/bases", token=logist)[1]["now"]["bases"]}["Мотяково"]
+    assert mot["pct"] == 50 and [t["liters"] for t in mot["tanks"]] == [15000, 42500]
+    # логист поменял ёмкости; ошибка — понятная
+    assert "через запятую" in call(public, "/api/logist/bases", "POST", {"id": mot["id"], "name": "Мотяково", "tanks": "abc"}, logist)[1]["error"]
+    assert call(public, "/api/logist/bases", "POST", {"id": mot["id"], "name": "Мотяково", "tanks": "30 000; 85000, 5000"}, logist)[0] == 200
+    mot = {b["name"]: b for b in call(public, "/api/logist/bases", token=logist)[1]["now"]["bases"]}["Мотяково"]
+    assert mot["capacity_l"] == 120000 and len(mot["tanks"]) == 3
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        page = browser.new_page(viewport={"width": 1366, "height": 900})
+        errors = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(public + "/logist#bases")
+        page.fill("#l-login", "olga")
+        page.fill("#l-pass", "parol-logista")
+        page.click("#l-enter")
+        page.click("nav [data-tab=bases]")
+        card = page.locator(f"[data-base='{mot['id']}']")
+        expect(card.locator(".bt")).to_have_count(3)
+        expect(card).to_contain_text("Ёмкость 2 · 85 000 л")
+        # третью ёмкость убираем кнопкой на самой бочке, потом добавляем новую
+        card.locator(".bt[data-tank='3']").click()
+        page.select_option("dialog select[name=drop]", "1")
+        page.click("dialog button[type=submit]")
+        expect(card.locator(".bt")).to_have_count(2)
+        expect(card).to_contain_text("из 115 000 л")
+        page.screenshot(path=SHOTS / "base-tanks.png")
+        card.locator("button.add-tank").click()
+        page.fill("dialog input[name=cap]", "50 000")
+        page.click("dialog button[type=submit]")
+        expect(card.locator(".bt")).to_have_count(3)
+        expect(card).to_contain_text("Ёмкость 3 · 50 000 л")
+        expect(card).to_contain_text("из 165 000 л")
+        browser.close()
+    assert errors == []
