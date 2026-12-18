@@ -33,7 +33,7 @@ let orderForUnload = null;
 function emptyData() {
   return { queue: [], rejected: [], me: null, plate: '', trailer: '', picked: false, seenOrders: [] };
 }
-function dataKey() { return 'av.d.' + session.driver.id; }
+function dataKey() { return session.staff ? 'av.s.' + session.staff.id : 'av.d.' + session.driver.id; }
 function saveData() { save(dataKey(), data); }
 
 // ----- общее -----
@@ -70,6 +70,7 @@ const ICONS = {
   day: 'M5 5h14v15H5zM5 9h14M9 3v4M15 3v4M8.5 13h3M8.5 16.5h6',
   route: 'M4 11 20 4l-7 16-2-7z',
   camera: 'M4 8h3l2-3h6l2 3h3v11H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  wrench: 'M14.7 6.3a4 4 0 0 0 5 5L21 13l-8 8-3-3 6.3-6.3a4 4 0 0 1-5-5L13 5zM3 21l6-6',
   fuel: 'M4 20V5a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 5v15M3 20h12M6.5 8h5M14 9h2.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0V8l-3-3',
   phone: 'M6.6 3.5h3l1.5 4-2 1.3a11 11 0 0 0 6.1 6.1l1.3-2 4 1.5v3A2.1 2.1 0 0 1 18.2 20 15.6 15.6 0 0 1 4 5.8a2.1 2.1 0 0 1 2.6-2.3z',
   back: 'M15 5l-7 7 7 7',
@@ -157,7 +158,7 @@ function announceOrders() {
 }
 window.avtovesPushToken = function (token) {
   if (!session || !token) return;
-  authed('/api/app/push-token', { method: 'POST', body: { token } }).catch(() => {});
+  authed(session.staff ? '/api/logist/push-token' : '/api/app/push-token', { method: 'POST', body: { token } }).catch(() => {});
 };
 function askPush() {
   try { if (native) native.requestPush(); } catch (e) { /* нет моста */ }
@@ -212,6 +213,7 @@ function sessionExpired() {
 }
 
 async function sync(quiet) {
+  if (session && session.staff) { staffSync(quiet); return; }
   if (!session || syncing) return;
   syncing = true;
   try {
@@ -282,7 +284,8 @@ async function sync(quiet) {
   }
   syncing = false;
   if (quiet) updateLive();
-  else if (screen === 'main' || screen === 'day' || screen === 'vehicle' || (screen === 'weigh' && !weighBusy && !weighResult)) render();
+  else if (screen === 'main' || screen === 'day' || screen === 'vehicle' || (screen === 'weigh' && !weighBusy && !weighResult)
+    || (screen === 'issue' && !(document.getElementById('issue-text') || {}).value)) render();   // заявки: обновить «Ждёт связи» → «Ждёт» → ✅
 }
 
 function enqueue(op) {
@@ -342,11 +345,15 @@ function render() {
   clearInterval(pollTimer);
   pollTimer = null;
   if (!session) { renderLogin(); return; }
+  if (session.staff) { renderStaff(); return; }       // кладовщик или механик: свои экраны (staff.js)
   if (screen === 'vehicle') renderVehicle();
   else if (screen === 'weigh') renderWeigh();
   else if (screen === 'day') renderDay();
   else if (screen === 'unload') renderUnloadForm();
   else if (screen === 'refuel') renderRefuelForm();
+  else if (screen === 'fuel') renderFuelForm();
+  else if (screen === 'baseload') renderBaseLoadForm();
+  else if (screen === 'issue') renderIssueForm();
   else renderMain();
 }
 
@@ -368,7 +375,7 @@ function renderLogin() {
       error.textContent = '';
       try {
         const res = await api('/api/app/login', { server: url, method: 'POST', body: { login: login.value.trim(), password: password.value } });
-        session = { server: url, token: res.token, driver: res.driver };
+        session = res.staff ? { server: url, token: res.token, staff: res.staff } : { server: url, token: res.token, driver: res.driver };
         save('av.session', session);
         lastServer = url; lastLogin = login.value.trim();
         save('av.server', lastServer); save('av.login', lastLogin);
@@ -392,7 +399,7 @@ function renderLogin() {
   const logo = icon('trip');
   show(el('div', { class: 'login' },
     el('div', { class: 'brand' }, el('div', { class: 'logo' }, logo),
-      el('div', null, el('h1', null, 'АвтоВес Водитель'), el('p', null, 'Логин и пароль выдаёт логист'))),
+      el('div', null, el('h1', null, 'АвтоВес'), el('p', null, 'Водитель, кладовщик или механик. Логин и пароль выдаёт логист'))),
     form));
 }
 
@@ -472,12 +479,18 @@ function renderMain() {
         icon('scale'), el('span', null, el('b', null, 'Вы на базе'), 'Нажмите, чтобы взвеситься')) : null,
       tankCard(left, tank, orders),
       el('button', { class: 'daystrip', onclick: () => { selectedDate = localDate(); screen = 'day'; render(); } },
-        el('span', null, 'Слито сегодня', el('small', null, 'выгрузок: ' + today.list.length + (refuelsFor(localDate()).total ? ' · долито газа ' + fmt(refuelsFor(localDate()).total) + ' л' : ''))), el('b', null, el('span', { id: 'total' }, fmt(today.total)), ' л')),
+        el('span', null, 'Слито сегодня', el('small', null, 'выгрузок: ' + today.list.length + (refuelsFor(localDate()).total ? ' · долито газа ' + fmt(refuelsFor(localDate()).tonnes) + ' т' : ''))), el('b', null, el('span', { id: 'total' }, fmt(today.total)), ' л')),
+      issueStrip(),
       orderList()),
     dock(false, el('div', { class: 'dock-row' },
       el('button', { class: orders.length ? '' : 'main', id: 'new-unload', onclick: () => { if (vehicleReady()) { orderForUnload = null; screen = 'unload'; render(); } } },
         icon('drop'), orders.length ? 'Выгрузка без заказа' : 'Записать выгрузку'),
-      el('button', { id: 'new-refuel', 'aria-label': 'Дозаправка цистерны газом', onclick: () => { if (vehicleReady()) { screen = 'refuel'; render(); } } }, icon('fuel'), 'Дозаправка'))),
+      el('button', { id: 'new-refuel', 'aria-label': 'Дозаправка газом или топливом', onclick: () => {
+        if (!vehicleReady()) return;
+        sheet('Что заправили?', [['pick-base', 'Газ на базе (тонны)', () => { screen = 'baseload'; render(); }],
+          ['pick-gas', 'Газ на АГЗС в пути (тонны, накладная)', () => { screen = 'refuel'; render(); }],
+          ['pick-fuel', 'Топливо в бак (литры, чек)', () => { screen = 'fuel'; render(); }]]);
+      } }, icon('fuel'), 'Заправка'))),
     tabs('main'));
 }
 
@@ -503,11 +516,20 @@ function renderDay() {
         el('div', { class: 'row point-row' }, el('span', null, name + ' (' + entry.n + ')'), el('b', null, fmt(entry.cl / 100) + ' л')))) : null,
       el('h2', null, 'Выгрузки'),
       list.length ? list.map(renderUnload) : el('p', { class: 'empty' }, 'За этот день выгрузок нет.'),
-      refuelsFor(selectedDate).list.length ? [el('h2', null, 'Дозаправки газом: ', el('span', { id: 'refuel-total' }, fmt(refuelsFor(selectedDate).total)), ' л'),
+      refuelsFor(selectedDate).list.length ? [el('h2', null, 'Дозаправки газом: ', el('span', { id: 'refuel-total' }, fmt(refuelsFor(selectedDate).tonnes)), ' т'),
         refuelsFor(selectedDate).list.map((r) => el('article', { class: 'trip' + (r.pending ? ' pending' : '') },
-          el('div', { class: 'top2' }, el('span', null, r.station), el('b', null, fmt(r.liters) + ' л')),
+          el('div', { class: 'top2' }, el('span', null, r.station || 'Газ в цистерну'), el('b', null, r.tonnes ? fmt(r.tonnes) + ' т' : fmt(r.liters) + ' л')),
           el('div', { class: 'meta' }, r.plate + ' · ' + new Date(r.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
             + (r.comment ? '. ' + r.comment : '') + (r.pending ? '. Ждёт связи' : ''))))] : null,
+      baseLoadsFor(selectedDate).list.length ? [el('h2', null, 'Загрузки на базе: ', el('span', { id: 'baseload-total' }, fmt(baseLoadsFor(selectedDate).total)), ' т'),
+        baseLoadsFor(selectedDate).list.map((r) => el('article', { class: 'trip' + (r.pending ? ' pending' : '') },
+          el('div', { class: 'top2' }, el('span', null, 'База ' + r.base), el('b', null, fmt(r.tonnes) + ' т')),
+          el('div', { class: 'meta' }, r.plate + ' · ' + new Date(r.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + (r.pending ? '. Ждёт связи' : ''))))] : null,
+      fuelsFor(selectedDate).list.length ? [el('h2', null, 'Топливо: ', el('span', { id: 'fuel-total' }, fmt(fuelsFor(selectedDate).total)), ' л'),
+        fuelsFor(selectedDate).list.map((r) => el('article', { class: 'trip' + (r.pending ? ' pending' : '') },
+          el('div', { class: 'top2' }, el('span', null, 'Топливо в бак'), el('b', null, fmt(r.liters) + ' л')),
+          el('div', { class: 'meta' }, r.plate + ' · ' + new Date(r.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+            + (r.pending ? '. Ждёт связи' : ''))))] : null,
       shiftCard(selectedDate),
       el('h2', null, 'Оформление'), themePicker(),
       el('h2', null, 'Учётная запись'),
@@ -658,11 +680,153 @@ function renderUnload(u) {
 function refuelsFor(day) {
   const known = new Set((me().refuels || []).map((r) => r.id));
   const pending = data.queue.filter((op) => op.type === 'refuel' && !known.has(op.id))
-    .map((op) => ({ id: op.id, plate: op.plate, station: op.station_label, liters: op.liters, ts: op.at, comment: op.comment,
+    .map((op) => ({ id: op.id, plate: op.plate, station: op.station_label, liters: op.liters, tonnes: op.tonnes, ts: op.at, comment: op.comment,
       pending: true }));
   const list = pending.concat(me().refuels || []).filter((r) => localDate(new Date(r.ts)) === day)
     .sort((a, b) => (new Date(a.ts) < new Date(b.ts) ? 1 : -1));
+  const dens = me().density || 0.55;
+  return { list, total: list.reduce((sum, r) => sum + Math.round(r.liters * 100), 0) / 100,
+    tonnes: Math.round(list.reduce((sum, r) => sum + (r.tonnes || r.liters * dens / 1000), 0) * 1000) / 1000 };
+}
+
+// ----- заправка машины топливом (дизель): литры, сумма, фото чека — механик видит по машинам за месяц
+function fuelsFor(day) {
+  const known = new Set((me().fuels || []).map((r) => r.id));
+  const pending = data.queue.filter((op) => op.type === 'fuel' && !known.has(op.id))
+    .map((op) => ({ id: op.id, plate: op.plate, liters: op.liters, ts: op.at, pending: true }));
+  const list = pending.concat(me().fuels || []).filter((r) => localDate(new Date(r.ts)) === day)
+    .sort((a, b) => (new Date(a.ts) < new Date(b.ts) ? 1 : -1));
   return { list, total: list.reduce((sum, r) => sum + Math.round(r.liters * 100), 0) / 100 };
+}
+// ----- заявки механику: что не так с машиной; механик ставит ✅, водитель это видит
+function myIssues() {
+  const known = new Set((me().issues || []).map((r) => r.id));
+  const pending = data.queue.filter((op) => op.type === 'issue' && !known.has(op.id))
+    .map((op) => ({ id: op.id, plate: op.plate, text: op.text, created: op.at, pending: true }));
+  return pending.concat(me().issues || []);
+}
+function issueStrip() {
+  const open = myIssues().filter((i) => !i.done_at).length;
+  return el('button', { class: 'daystrip issue-strip', id: 'open-issues', onclick: () => { if (vehicleReady()) { screen = 'issue'; render(); } } },
+    el('span', null, 'Механику', el('small', null, open ? 'ждут ремонта: ' + open : 'перегорела лампочка, что-то стучит — напишите')),
+    el('b', null, icon('wrench')));
+}
+function renderIssueForm() {
+  const error = el('div', { class: 'error', role: 'alert', id: 'issue-error' });
+  const txt = el('textarea', { id: 'issue-text', rows: 3, maxlength: 500, placeholder: 'Например: перегорела лампочка ближнего света слева' });
+  let photo = '';
+  txt.addEventListener('input', () => { error.textContent = ''; });
+  const form = el('form', {
+    id: 'issue-form',
+    onsubmit: (event) => {
+      event.preventDefault();
+      const t = txt.value.trim();
+      if (t.length < 3) { error.textContent = 'Напишите, что случилось или что заменить.'; return; }
+      enqueue({ type: 'issue', id: uuid(), plate: data.plate, text: t, at: new Date().toISOString(), photo });
+      toast('Отправлено механику');
+      render();
+      sync();
+    },
+  },
+  el('div', { class: 'target' }, el('b', null, 'Что не так с машиной'), el('div', null, data.plate)),
+  el('label', { for: 'issue-text' }, 'Что случилось или что заменить'), txt,
+  el('label', null, 'Фото, если нужно'),
+  photoField((v) => { photo = v; }, { id: 'issue-photo', what: 'поломки', button: 'Сфотографировать' }),
+  error);
+  const list = myIssues();
+  show(
+    topBar(() => { screen = 'main'; render(); }),
+    page('solo', el('h1', null, 'Механику'), form,
+      list.length ? [el('h2', null, 'Мои заявки'), list.map((i) => el('article', { class: 'trip issue' + (i.done_at ? ' done' : '') + (i.pending ? ' pending' : ''), 'data-issue': i.id },
+        el('div', { class: 'top2' }, el('span', null, i.text), el('b', { class: 'st' }, i.done_at ? '✅ Сделано' : i.pending ? 'Ждёт связи' : 'Ждёт')),
+        el('div', { class: 'meta' }, i.plate + ' · ' + new Date(i.created).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
+          + (i.done_at ? ' · ' + (i.done_by || 'механик') + (i.done_note ? ': ' + i.done_note : '') : ''))))] : null),
+    dock(true, el('button', { class: 'main', type: 'submit', form: 'issue-form', id: 'save-issue' }, icon('wrench'), 'Отправить механику')));
+}
+
+// ----- загрузка газа на базе без весов: водитель вносит килограммы, остаток базы уменьшается
+function baseLoadsFor(day) {
+  const known = new Set((me().base_loads || []).map((r) => r.id));
+  const pending = data.queue.filter((op) => op.type === 'base_load' && !known.has(op.id))
+    .map((op) => ({ id: op.id, plate: op.plate, tonnes: op.tonnes, base: op.base_label, ts: op.at, pending: true }));
+  const list = pending.concat(me().base_loads || []).filter((r) => localDate(new Date(r.ts)) === day)
+    .sort((a, b) => (new Date(a.ts) < new Date(b.ts) ? 1 : -1));
+  return { list, total: Math.round(list.reduce((sum, r) => sum + (r.tonnes || 0), 0) * 1000) / 1000 };
+}
+function renderBaseLoadForm() {
+  const all = me().bases || [];
+  const bases = all.filter((b) => !b.scale);
+  const scaled = all.filter((b) => b.scale);
+  const error = el('div', { class: 'error', role: 'alert', id: 'baseload-error' });
+  const base = el('select', { id: 'load-base' }, bases.map((b) => el('option', { value: b.id }, b.name)));
+  const kg = el('input', { id: 'load-tonnes', inputmode: 'none', autocomplete: 'off', class: 'big-num' });
+  const comment = el('input', { id: 'load-comment', maxlength: 200 });
+  kg.addEventListener('input', () => { error.textContent = ''; });
+  const form = el('form', {
+    id: 'baseload-form',
+    onsubmit: (event) => {
+      event.preventDefault();
+      const b = bases.find((x) => String(x.id) === base.value);
+      const value = Number(kg.value.replace(',', '.').trim());
+      if (!b) { error.textContent = 'Выберите базу.'; return; }
+      if (!Number.isFinite(value) || value <= 0) { error.textContent = 'Укажите, сколько тонн газа залили.'; return; }
+      if (value > 60) { error.textContent = 'Слишком большое значение: не больше 60 т.'; return; }
+      const dens = me().density || 0.55;
+      const t = Math.round(value * 1000) / 1000;
+      enqueue({ type: 'base_load', id: uuid(), plate: data.plate, trailer: data.trailer, base_id: b.id, base_label: b.name,
+        tonnes: t, liters: Math.round(t * 1000 / dens), at: new Date().toISOString(), comment: comment.value.trim() });
+      screen = 'main';
+      toast('Загрузка записана: ' + fmt(t) + ' т');
+      render();
+      sync();
+    },
+  },
+  el('div', { class: 'target' }, el('b', null, 'Газ в цистерну на базе'), el('div', null, data.plate + (data.trailer ? ' + ' + data.trailer : ''))),
+  bases.length ? [el('label', { for: 'load-base' }, 'На какой базе'), base] : el('p', { class: 'hint' }, 'Нет баз без весов.'),
+  scaled.length ? el('p', { class: 'hint' }, 'На базе ' + scaled.map((b) => b.name).join(', ') + ' весы АвтоВес: там взвесьтесь при въезде и выезде, загрузка запишется сама.') : null,
+  el('label', { for: 'load-tonnes' }, 'Сколько газа залили, тонн'), kg,
+  numberPad(kg, [], [['−1 т', -1], ['+1 т', 1], ['−0,1', -0.1], ['+0,1', 0.1]]),
+  el('label', { for: 'load-comment' }, 'Комментарий, если нужен'), comment,
+  error);
+  show(
+    topBar(() => { screen = 'main'; render(); }),
+    page('solo', el('h1', null, 'Загрузка на базе'), form),
+    dock(true, el('button', { class: 'main', type: 'submit', form: 'baseload-form', id: 'save-baseload', disabled: !bases.length }, icon('check'), 'Записать загрузку')));
+}
+
+function renderFuelForm() {
+  const error = el('div', { class: 'error', role: 'alert', id: 'fuel-error' });
+  const liters = el('input', { id: 'fuel-liters', inputmode: 'none', autocomplete: 'off', class: 'big-num' });
+  const comment = el('input', { id: 'fuel-comment', maxlength: 200 });
+  let photo = '';
+  liters.addEventListener('input', () => { error.textContent = ''; });
+  const form = el('form', {
+    id: 'fuel-form',
+    onsubmit: (event) => {
+      event.preventDefault();
+      const value = Number(liters.value.replace(',', '.').trim());
+      if (!Number.isFinite(value) || value <= 0) { error.textContent = 'Укажите, сколько литров топлива заправили.'; return; }
+      if (value > 2000) { error.textContent = 'Слишком большое значение: не больше 2000 л.'; return; }
+      if (!photo) { error.textContent = 'Сфотографируйте чек.'; return; }
+      enqueue({ type: 'fuel', id: uuid(), plate: data.plate, liters: Math.round(value * 100) / 100,
+        at: new Date().toISOString(), comment: comment.value.trim(), photo });
+      screen = 'main';
+      toast('Заправка топливом записана');
+      render();
+      sync();
+    },
+  },
+  el('div', { class: 'target' }, el('b', null, 'Топливо в бак'), el('div', null, data.plate)),
+  el('label', { for: 'fuel-liters' }, 'Сколько топлива заправили, литров'), liters,
+  numberPad(liters, [], [['−50', -50], ['+50', 50], ['−10', -10], ['+10', 10]]),
+  el('label', null, 'Чек'),
+  photoField((v) => { photo = v; error.textContent = ''; }, { id: 'fuel-photo', what: 'чека', button: 'Сфотографировать чек' }),
+  el('label', { for: 'fuel-comment' }, 'Комментарий, если нужен'), comment,
+  error);
+  show(
+    topBar(() => { screen = 'main'; render(); }),
+    page('solo', el('h1', null, 'Заправка топливом'), form),
+    dock(true, el('button', { class: 'main', type: 'submit', form: 'fuel-form', id: 'save-fuel' }, icon('check'), 'Записать заправку')));
 }
 function renderRefuelForm() {
   const stations = me().stations || [];
@@ -670,22 +834,28 @@ function renderRefuelForm() {
   const station = el('select', { id: 'station' }, el('option', { value: '' }, stations.length ? 'Где дозаправились (если нужно)' : 'нет точек'),
     stations.map((st) => el('option', { value: st.id }, st.name + (st.address ? ' — ' + st.address : ''))));
   if (stations.length === 1) station.value = String(stations[0].id);
-  const liters = el('input', { id: 'refuel-liters', inputmode: 'none', autocomplete: 'off', class: 'big-num' });
+  const liters = el('input', { id: 'refuel-tonnes', inputmode: 'none', autocomplete: 'off', class: 'big-num' });
+  const dens = me().density || 0.55;
+  const inL = el('div', { class: 'hint', id: 'refuel-liters-hint' });
   let docPhoto = '';
   const comment = el('input', { id: 'refuel-comment', maxlength: 200 });
-  liters.addEventListener('input', () => { error.textContent = ''; });
+  liters.addEventListener('input', () => {
+    error.textContent = '';
+    const t = Number(liters.value.replace(',', '.'));
+    inL.textContent = t > 0 ? '≈ ' + fmt(Math.round(t * 1000 / dens)) + ' л газа' : '';
+  });
   const form = el('form', {
     id: 'refuel-form',
     onsubmit: (event) => {
       event.preventDefault();
       const st = stations.find((x) => String(x.id) === station.value);
       const value = Number(liters.value.replace(',', '.').trim());
-      if (!Number.isFinite(value) || value <= 0) { error.textContent = 'Укажите, сколько литров газа долили.'; return; }
-      if (value > 200000) { error.textContent = 'Слишком большое значение: не больше 200 000 л.'; return; }
+      if (!Number.isFinite(value) || value <= 0) { error.textContent = 'Укажите, сколько тонн газа долили.'; return; }
+      if (value > 100) { error.textContent = 'Слишком большое значение: не больше 100 т.'; return; }
       if (!docPhoto) { error.textContent = 'Сфотографируйте накладную.'; return; }
       const now = new Date();
       enqueue({ type: 'refuel', id: uuid(), plate: data.plate, station_id: st ? st.id : null, station_label: st ? st.name : '',
-        liters: Math.round(value * 100) / 100, at: now.toISOString(), comment: comment.value.trim(), doc_photo: docPhoto });
+        tonnes: Math.round(value * 1000) / 1000, liters: Math.round(value * 1000 / dens), at: now.toISOString(), comment: comment.value.trim(), doc_photo: docPhoto });
       screen = 'main';
       toast('Дозаправка записана');
       render();
@@ -693,7 +863,8 @@ function renderRefuelForm() {
     },
   },
   el('div', { class: 'target' }, el('b', null, 'Газ в цистерну'), el('div', null, data.plate + (data.trailer ? ' + ' + data.trailer : ''))),
-  el('label', { for: 'refuel-liters' }, 'Сколько газа долили в цистерну, литров'), liters, numberPad(liters, []),
+  el('label', { for: 'refuel-tonnes' }, 'Сколько газа долили в цистерну, тонн'), liters, inL,
+  numberPad(liters, [], [['−1 т', -1], ['+1 т', 1], ['−0,1', -0.1], ['+0,1', 0.1]]),
   el('label', null, 'Накладная'),
   photoField((v) => { docPhoto = v; error.textContent = ''; }, { id: 'doc-photo', what: 'накладной', button: 'Сфотографировать накладную' }),
   stations.length ? [el('label', { for: 'station' }, 'Точка заправки'), station] : null,
@@ -722,7 +893,10 @@ function describeOp(op) {
   if (op.type === 'unload') return `Выгрузка ${op.client_label}, ${fmt(op.liters)} л`;
   if (op.type === 'order_fail') return `Отказ от заказа ${op.label}`;
   if (op.type === 'order_status') return `${op.stage === 'go' ? 'Еду к клиенту' : 'На месте'}: ${op.label}`;
-  if (op.type === 'refuel') return `Дозаправка газом ${op.station_label}, ${fmt(op.liters)} л`;
+  if (op.type === 'refuel') return `Дозаправка газом ${op.station_label}, ${op.tonnes ? fmt(op.tonnes) + ' т' : fmt(op.liters) + ' л'}`;
+  if (op.type === 'fuel') return `Заправка топливом ${op.plate}, ${fmt(op.liters)} л`;
+  if (op.type === 'issue') return `Механику: ${op.plate}, «${op.text.slice(0, 40)}»`;
+  if (op.type === 'base_load') return `Загрузка на базе ${op.base_label}, ${op.tonnes ? fmt(op.tonnes) + ' т' : fmt(op.kg) + ' кг'}`;
   return `Удаление выгрузки ${op.label}`;
 }
 
@@ -833,7 +1007,7 @@ function renderWeigh() {
 
 // ----- выгрузка -----
 // ---- своя цифровая клавиатура: крупные кнопки, без системной клавиатуры
-function numberPad(input, quick) {
+function numberPad(input, quick, steps) {
   const put = (fn) => { input.value = fn(input.value); input.dispatchEvent(new Event('input')); };
   const key = (label, fn, cls) => el('button', { type: 'button', class: 'key' + (cls ? ' ' + cls : ''), 'aria-label': label === '⌫' ? 'Стереть' : null, onclick: () => put(fn) }, label);
   const digit = (d) => key(d, (v) => (v === '0' ? d : v + d));
@@ -841,8 +1015,9 @@ function numberPad(input, quick) {
   const step = (n) => (v) => String(Math.max(0, Math.round((num(v) + n) * 100) / 100)).replace('.', ',');
   return el('div', { class: 'numpad' },
     quick && quick.length ? el('div', { class: 'chips quick' }, quick.map(([text, value, id]) => el('button', { type: 'button', id, onclick: () => put(() => String(value).replace('.', ',')) }, text))) : null,
-    el('div', { class: 'chips steps' }, el('button', { type: 'button', id: 'minus-500', onclick: () => put(step(-500)) }, '−500'), el('button', { type: 'button', id: 'plus-500', onclick: () => put(step(500)) }, '+500'),
-      el('button', { type: 'button', onclick: () => put(step(-100)) }, '−100'), el('button', { type: 'button', onclick: () => put(step(100)) }, '+100')),
+    steps ? (steps.length ? el('div', { class: 'chips steps' }, steps.map(([text, n]) => el('button', { type: 'button', onclick: () => put(step(n)) }, text))) : null)
+      : el('div', { class: 'chips steps' }, el('button', { type: 'button', id: 'minus-500', onclick: () => put(step(-500)) }, '−500'), el('button', { type: 'button', id: 'plus-500', onclick: () => put(step(500)) }, '+500'),
+        el('button', { type: 'button', onclick: () => put(step(-100)) }, '−100'), el('button', { type: 'button', onclick: () => put(step(100)) }, '+100')),
     el('div', { class: 'keys' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(digit),
       key(',', (v) => (v.includes(',') || v.includes('.') ? v : (v || '0') + ',')), digit('0'), key('⌫', (v) => v.slice(0, -1), 'erase')));
 }
@@ -1043,7 +1218,8 @@ function shiftCard(day) {
     el('div', { class: 'shift-grid' },
       el('div', null, el('b', null, String(ws.filter((w) => w.kind === 'departure').length)), el('span', null, 'выездов с базы')),
       el('div', null, el('b', null, fmt(u.total)), el('span', null, 'л слито, выгрузок: ' + u.list.length)),
-      el('div', null, el('b', null, fmt(r.total)), el('span', null, 'л газа долито')),
+      el('div', null, el('b', null, fmt(r.tonnes)), el('span', null, 'т газа долито')),
+      el('div', null, el('b', null, fmt(fuelsFor(day).total)), el('span', null, 'л топлива заправлено')),
       el('div', { class: unsent ? 'bad' : '' }, el('b', null, String(unsent)), el('span', null, unsent ? 'не отправлено — нужна связь' : 'всё отправлено'))));
 }
 
@@ -1052,8 +1228,8 @@ if (session) data = load(dataKey(), emptyData());
 render();
 if (session) { sync(); askPush(); }
 window.addEventListener('online', () => sync());
-document.addEventListener('visibilitychange', () => { if (!document.hidden && session && (screen === 'main' || screen === 'day')) sync(); });
-setInterval(() => { if (session && (screen === 'main' || screen === 'day') && !overlay.childElementCount) sync(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && session && (session.staff || screen === 'main' || screen === 'day')) sync(); });
+setInterval(() => { if (session && (session.staff || screen === 'main' || screen === 'day') && !overlay.childElementCount) sync(true); }, 60000);
 // Кнопка «Назад» Android вызывает эту функцию из MainActivity.
 window.avtovesBack = function () {
   if (overlay.childElementCount) { overlay.replaceChildren(); return true; }

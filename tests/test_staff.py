@@ -1,0 +1,420 @@
+"""Кладовщик, механик, тонны и килограммы, отчёты за день и месяц, загрузка на базе водителем, топливо с чеком.
+Сервер, база и интерфейсы — настоящие; Ставтрэк и Firebase заменены имитациями."""
+import base64
+import io
+from datetime import datetime, timedelta
+
+from test_v2 import APP_HTML, PASSWORD, SHOTS, call, driver_token, env  # noqa: F401
+
+JPG = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + b"photo" * 40).decode()
+
+
+def jpeg_file(page, tmp_path, text, name):
+    shot = page.evaluate("""(t) => { const c = document.createElement('canvas'); c.width = 320; c.height = 200;
+        const g = c.getContext('2d'); g.fillStyle = '#eee'; g.fillRect(0, 0, 320, 200); g.fillStyle = '#000'; g.font = '30px sans-serif';
+        g.fillText(t, 40, 110); return c.toDataURL('image/jpeg', 0.9); }""", text)
+    f = tmp_path / name
+    f.write_bytes(base64.b64decode(shot.split(",", 1)[1]))
+    return str(f)
+
+
+def bases_by_name(public, token):
+    return {b["name"]: b for b in call(public, "/api/logist/bases", token=token)[1]["now"]["bases"]}
+
+
+def test_storekeeper_receipts_in_tonnes_and_month_report(env, tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    ids = {b["name"]: b["id"] for b in call(public, "/api/logist/bases", token=logist)[1]["all"]}
+    assert call(public, "/api/logist/logists", "POST", {"login": "sklad", "name": "Кладовщик Мотяково",
+                                                         "password": "parol-sklada", "role": "storekeeper"}, ctx.admin)[1]["error"] \
+        .startswith("Отметьте базы")
+    assert call(public, "/api/logist/logists", "POST", {"login": "sklad", "name": "Кладовщик Мотяково", "password": "parol-sklada",
+                                                         "role": "storekeeper", "bases": [ids["Мотяково"]]}, ctx.admin)[0] == 200
+    tok = call(public, "/api/logist/login", "POST", {"login": "sklad", "password": "parol-sklada"})[1]["token"]
+    me = call(public, "/api/logist/me", token=tok)[1]
+    assert me["role"] == "storekeeper" and me["bases"] == [ids["Мотяково"]]
+    # видит только свою базу; заказы, водители и прочее — нет
+    r = call(public, "/api/logist/bases", token=tok)[1]
+    assert [b["name"] for b in r["now"]["bases"]] == ["Мотяково"] and [b["name"] for b in r["all"]] == ["Мотяково"]
+    assert call(public, "/api/logist/orders", token=tok)[0] == 403
+    assert call(public, "/api/logist/fleet-gas", token=tok)[0] == 403
+    # остаток по замеру вносит логист; кладовщик — только приход на свою базу, в тоннах, с фото накладной
+    month = datetime.now().strftime("%Y-%m")
+    start = datetime.now().replace(day=1, hour=0, minute=5).strftime("%Y-%m-%dT%H:%M")
+    assert call(public, "/api/logist/bases/moves", "POST", {"kind": "count", "base_id": ids["Мотяково"], "amount": "10",
+                                                             "unit": "t", "ts": start}, logist)[0] == 200
+    assert call(public, "/api/logist/bases/moves", "POST", {"kind": "count", "base_id": ids["Мотяково"], "amount": "1",
+                                                             "unit": "t"}, tok)[0] == 403
+    assert call(public, "/api/logist/bases/moves", "POST", {"kind": "receipt", "base_id": ids["Онуфриево"], "amount": "1",
+                                                             "unit": "t"}, tok)[0] == 403
+    code, res = call(public, "/api/logist/bases/moves", "POST", {"kind": "receipt", "base_id": ids["Мотяково"], "amount": "21,6",
+                                                                  "unit": "t", "doc": "ТН-77", "photo": JPG}, tok)
+    assert code == 200 and res["liters"] == 40000.0                      # 21,6 т при 0,54 кг/л
+    mot = bases_by_name(public, tok)["Мотяково"]
+    assert mot["t"] == 31.6 and mot["received_t"] == 21.6
+    mv = [m for m in call(public, "/api/logist/bases", token=tok)[1]["moves"] if m["kind"] == "receipt"][0]
+    assert mv["t"] == 21.6 and mv["photo"] and mv["mine"] and mv["created_by"] == "sklad"
+    assert call(public, f"/api/logist/base-doc/{mv['id']}?t={tok}", raw=True)[0] == 200
+    # отгрузка вручную в газовоз — тоже в тоннах
+    assert call(public, "/api/logist/bases/moves", "POST", {"kind": "loading", "base_id": ids["Мотяково"], "amount": "5,4",
+                                                             "unit": "t", "plate": "Т100АА26"}, logist)[0] == 200
+    rep = call(public, f"/api/logist/bases/month-report?month={month}", token=tok)[1]
+    assert [b["name"] for b in rep["bases"]] == ["Мотяково"]
+    b = rep["bases"][0]
+    assert (b["received_t"], b["loaded_t"], b["end_t"]) == (21.6, 5.4, 26.2) and b["receipts"] == 1
+    code, raw = call(public, f"/api/logist/bases/month-report.xlsx?month={month}", token=tok, raw=True)
+    from openpyxl import load_workbook
+    ws = load_workbook(io.BytesIO(raw)).active
+    assert ws["A3"].value == "Мотяково" and ws["F3"].value == 26.2
+    full = call(public, f"/api/logist/bases/month-report?month={month}", token=logist)[1]
+    assert {x["name"] for x in full["bases"]} == {"Мотяково", "Онуфриево"}
+
+    # логист добавил свою базу вручную — у неё тоже считается остаток
+    nb = call(public, "/api/logist/bases", "POST", {"name": "Дмитров"}, logist)[1]["id"]
+    call(public, "/api/logist/bases/moves", "POST", {"kind": "receipt", "base_id": nb, "amount": "2,7", "unit": "t"}, logist)
+    assert bases_by_name(public, logist)["Дмитров"]["liters"] == 5000
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        errors = []
+        # ---- приложение: кладовщик входит тем же приложением
+        phone = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, locale="ru-RU")
+        page = phone.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("window.Android = { notify() {}, requestPush() {}, requestLocation() {} };")
+        page.goto(APP_HTML.as_uri())
+        page.fill("#server", public)
+        page.fill("#login", "sklad")
+        page.fill("#password", "parol-sklada")
+        page.click("#enter")
+        expect(page.locator("section.tank[data-base]")).to_have_count(1)
+        expect(page.locator("section.tank").first).to_contain_text("26,2")
+        expect(page.locator("article[data-move]")).to_contain_text("ТН-77")
+        page.screenshot(path=SHOTS / "app-store-main.png")
+        page.click("#new-receipt")
+        page.fill("#receipt-tonnes", "5,4")
+        page.locator("#receipt-tonnes").dispatch_event("input")
+        expect(page.locator("#receipt-liters")).to_contain_text("10\xa0000 л")
+        page.fill("#receipt-doc", "ТН-78")
+        page.click("#save-receipt")
+        expect(page.locator("#receipt-error")).to_contain_text("накладную")
+        page.set_input_files("#receipt-photo-file", jpeg_file(page, tmp_path, "ТН-78", "tn78.jpg"))
+        page.screenshot(path=SHOTS / "app-store-receipt.png", full_page=True)
+        page.click("#save-receipt")
+        expect(page.locator(".toast")).to_contain_text("Приход записан: 5,4 т")
+        expect(page.locator("section.tank").first).to_contain_text("31,6")
+        page.click("#tab-st-month")
+        expect(page.locator(".card-m[data-base]")).to_contain_text("Остаток на конец месяца")
+        expect(page.locator(".card-m .mrow.b")).to_contain_text("31,6 т")
+        page.screenshot(path=SHOTS / "app-store-month.png")
+        phone.close()
+        # ---- кабинет кладовщика: только приход и отчёт
+        desk = browser.new_page(viewport={"width": 1366, "height": 900})
+        desk.on("pageerror", lambda e: errors.append(str(e)))
+        desk.goto(public + "/logist")
+        desk.fill("#l-login", "sklad")
+        desk.fill("#l-pass", "parol-sklada")
+        desk.click("#l-enter")
+        expect(desk.locator("nav button[data-tab]")).to_have_count(3)
+        expect(desk.locator("#base-count")).to_have_count(0)
+        expect(desk.locator("#base-now .tank-card")).to_have_count(1)
+        expect(desk.locator("#base-moves")).to_contain_text("+21,6 т")
+        expect(desk.locator("#base-moves")).to_contain_text("−5,4 т")
+        desk.screenshot(path=SHOTS / "store-cabinet.png", full_page=True)
+        desk.click("nav [data-tab=monthrep]")
+        expect(desk.locator("#monthrep")).to_contain_text("31,6 т")
+        desk.click("#logout")
+        # ---- логист: отчёт по базам за месяц в тоннах, все базы
+        desk.fill("#l-login", "olga")
+        desk.fill("#l-pass", "parol-logista")
+        desk.click("#l-enter")
+        desk.click("nav [data-tab=monthrep]")
+        expect(desk.locator("#monthrep tbody tr[data-base]")).to_have_count(3)
+        desk.screenshot(path=SHOTS / "month-report.png", full_page=True)
+        desk.click("nav [data-tab=bases]")
+        expect(desk.locator("#base-add")).to_be_visible()
+        expect(desk.locator("[data-base] .amt-t").first).to_contain_text("т")
+        browser.close()
+    assert errors == []
+
+
+def test_driver_base_load_fuel_and_day_report(env, tmp_path):
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    ids = {b["name"]: b["id"] for b in call(public, "/api/logist/bases", token=logist)[1]["all"]}
+    call(public, "/api/logist/bases", "POST", {"id": ids["Онуфриево"], "name": "Онуфриево", "scale": True}, logist)
+    call(public, "/api/logist/bases/moves", "POST", {"kind": "count", "base_id": ids["Мотяково"], "amount": "20", "unit": "t",
+                                                      "ts": (datetime.now() - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")}, logist)
+    token = driver_token(public)
+    now = datetime.now().astimezone()
+    sync = lambda op: call(public, "/api/app/sync", "POST", {"ops": [{"op_id": "x" + op["id"], **op}]}, token)[1]["results"][0]  # noqa: E731
+    # загрузка на базе с весами — нельзя: там считается по взвешиванию
+    bad = sync({"type": "base_load", "id": "bl0", "plate": "Т100АА26", "base_id": ids["Онуфриево"], "tonnes": "1", "at": now.isoformat()})
+    assert not bad["ok"] and "весы АвтоВес" in bad["error"]
+    assert sync({"type": "base_load", "id": "bl1", "plate": "Т100АА26", "trailer": "АВ123477", "base_id": ids["Мотяково"],
+                 "tonnes": "5,4", "at": (now - timedelta(hours=2)).isoformat()})["ok"]
+    assert sync({"type": "base_load", "id": "bl1", "plate": "Т100АА26", "base_id": ids["Мотяково"], "tonnes": "5,4",
+                 "at": now.isoformat()})["ok"]                          # повторная отправка не задваивает
+    assert bases_by_name(public, logist)["Мотяково"]["t"] == 14.6
+    assert call(public, "/api/app/sync", "POST", {"ops": [{"op_id": "u1", "type": "unload", "id": "u1", "plate": "Т100АА26",
+                                                           "trailer": "АВ123477", "liters": 4000, "client_id": 1,
+                                                           "at": (now - timedelta(hours=1)).isoformat()}]}, token)[1]["results"][0]["ok"]
+    # дозаправка в пути — в тоннах; топливо — с чеком
+    assert sync({"type": "refuel", "id": "r1", "plate": "Т100АА26", "tonnes": "1,08", "at": now.isoformat()})["ok"]
+    assert ctx.db.q("SELECT liters, tonnes FROM refuels WHERE id='r1'")[0] == {"liters": 2000.0, "tonnes": 1.08}
+    assert "чек" in sync({"type": "fuel", "id": "f0", "plate": "Т100АА26", "liters": 80, "at": now.isoformat()})["error"]
+    assert sync({"type": "fuel", "id": "f1", "plate": "Т100АА26", "liters": 120.5, "photo": JPG,
+                 "at": now.isoformat()})["ok"]
+    # отчёт за день: литры и тонны, базы, журнал движения газа
+    day = now.strftime("%Y-%m-%d")
+    r = call(public, f"/api/logist/day-report?day={day}", token=logist)[1]
+    assert (r["total_l"], r["total_t"], r["total_kg"]) == (4000, 2.16, 2160)
+    assert r["drivers"][0]["driver"] == "Иванов Сергей" and r["drivers"][0]["t"] == 2.16
+    mot = [b for b in r["bases"] if b["name"] == "Мотяково"][0]
+    assert mot["loaded_kg"] == 5400 and mot["end_t"] == 14.6
+    assert r["refuel_t"] == 1.08 and r["fuel"][0]["liters"] == 120.5
+    kinds = [e["kind"] for e in r["journal"]]
+    assert kinds.index("loading") < kinds.index("unload")
+    un = [e for e in r["journal"] if e["kind"] == "unload"][0]
+    assert un["base"] == "Мотяково" and un["who"] == "Иванов Сергей" and un["what"].startswith("АГЗС Север")
+    ld = [e for e in r["journal"] if e["kind"] == "loading"][0]
+    assert ld["who"] == "водитель Иванов Сергей" and ld["kg"] == 5400 and "АВ123477" in ld["comment"]
+    code, raw = call(public, f"/api/logist/day-report.xlsx?day={day}", token=logist, raw=True)
+    from openpyxl import load_workbook
+    wb = load_workbook(io.BytesIO(raw))
+    assert wb["Отчёт за день"]["B2"].value == 4000 and wb["Движение газа"].max_row == len(r["journal"]) + 1
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        errors = []
+        phone = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, locale="ru-RU")
+        page = phone.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("window.Android = { notify() {}, requestPush() {}, requestLocation() {} };")
+        page.goto(APP_HTML.as_uri())
+        page.fill("#server", public)
+        page.fill("#login", "ivanov")
+        page.fill("#password", PASSWORD)
+        page.click("#enter")
+        page.click("#change-vehicle")
+        page.click("button.pick:has-text('Т100АА26')")
+        page.click("button.pick:has-text('АВ123477')")
+        if page.locator("#vehicle-done").count():
+            page.click("#vehicle-done")
+        page.click("#new-refuel")
+        expect(page.locator("#pick-base")).to_be_visible()
+        page.screenshot(path=SHOTS / "app-fill-choice.png")
+        page.click("#pick-base")
+        expect(page.locator("#load-base option")).to_have_count(1)            # база с весами в списке не нужна
+        page.fill("#load-tonnes", "2,7")
+        page.screenshot(path=SHOTS / "app-base-load.png", full_page=True)
+        page.click("#save-baseload")
+        expect(page.locator(".toast")).to_contain_text("Загрузка записана: 2,7 т")
+        page.click("#new-refuel")
+        page.click("#pick-fuel")
+        page.fill("#fuel-liters", "60")
+        page.click("#save-fuel")
+        expect(page.locator("#fuel-error")).to_contain_text("чек")
+        page.set_input_files("#fuel-photo-file", jpeg_file(page, tmp_path, "ЧЕК 4200", "chek.jpg"))
+        page.screenshot(path=SHOTS / "app-fuel.png", full_page=True)
+        page.click("#save-fuel")
+        expect(page.locator(".toast")).to_contain_text("Заправка топливом записана")
+        page.click("#tab-day")
+        expect(page.locator("#baseload-total")).to_have_text("8,1")
+        expect(page.locator("#fuel-total")).to_have_text("180,5")
+        expect(page.locator("#refuel-total")).to_have_text("1,08")
+        page.screenshot(path=SHOTS / "app-day-fuel.png", full_page=True)
+        phone.close()
+        desk = browser.new_page(viewport={"width": 1366, "height": 900})
+        desk.on("pageerror", lambda e: errors.append(str(e)))
+        desk.goto(public + "/logist")
+        desk.fill("#l-login", "olga")
+        desk.fill("#l-pass", "parol-logista")
+        desk.click("#l-enter")
+        desk.click("nav [data-tab=dayrep]")
+        expect(desk.locator("#dayrep-total")).to_contain_text("4\xa0000 л")
+        expect(desk.locator("#dayrep-total")).to_contain_text("2,16 т")
+        expect(desk.locator("#gas-journal tr.j-loading")).to_have_count(2)
+        expect(desk.locator("#gas-journal tr.j-unload")).to_contain_text("Мотяково")
+        desk.screenshot(path=SHOTS / "day-report.png", full_page=True)
+        desk.click("nav [data-tab=fuel]")
+        expect(desk.locator("#fuel-cars")).to_contain_text("180,5")
+        link = desk.locator("#fuel-rows a").first.get_attribute("href")
+        assert desk.request.get(public + link).status == 200
+        browser.close()
+    assert errors == []
+
+
+def test_mechanic_mileage_service_and_alerts(env):
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    assert call(public, "/api/logist/logists", "POST", {"login": "meh", "name": "Механик Пётр", "password": "parol-mehanika",
+                                                         "role": "mechanic"}, ctx.admin)[0] == 200
+    tok = call(public, "/api/logist/login", "POST", {"login": "meh", "password": "parol-mehanika"})[1]["token"]
+    assert call(public, "/api/logist/bases", token=tok)[0] == 403
+    assert call(public, "/api/logist/orders", token=tok)[0] == 403
+    # телефон механика — для уведомлений
+    app_tok = call(public, "/api/app/login", "POST", {"login": "meh", "password": "parol-mehanika"})[1]
+    assert app_tok["staff"]["role"] == "mechanic"
+    assert call(public, "/api/logist/push-token", "POST", {"token": "phone-meh"}, app_tok["token"])[0] == 200
+    # пробег из Ставтрэка
+    stv = ctx.stavtrack
+    km = {"Т100АА26": 120000.0}
+    stv.ready = lambda: True
+    stv.mileage_km = lambda plate: km.get(plate)
+    ctx.check_service()
+    car = {v["plate"]: v for v in call(public, "/api/mech/vehicles", token=tok)[1]["vehicles"]}["Т100АА26"]
+    assert car["km"] == 120000 and car["km_src"] == "tracker" and car["stage"] == "none"
+    # механик сверил с одометром: дальше к трекеру прибавляется поправка
+    call(public, "/api/mech/mileage", "POST", {"plate": "Т100АА26", "km": "121 000"}, tok)
+    km["Т100АА26"] = 120500.0
+    ctx.check_service()
+    car = {v["plate"]: v for v in call(public, "/api/mech/vehicles", token=tok)[1]["vehicles"]}["Т100АА26"]
+    assert car["km"] == 121500
+    # работа ТО каждые 5000 км, последний раз на 116 800 → осталось 300 км → «скоро»
+    assert "километров или дней" in call(public, "/api/mech/plans", "POST", {"plate": "Т100АА26", "name": "Масло"}, tok)[1]["error"]
+    pid = call(public, "/api/mech/plans", "POST", {"plate": "Т100АА26", "name": "Замена масла и фильтров", "every_km": "5000",
+                                                    "last_km": "116800", "parts": "масло 40 л, фильтр масляный"}, tok)[1]["id"]
+    call(public, "/api/mech/plans", "POST", {"plate": "Т100АА26", "name": "Тормозные колодки", "every_km": 30000,
+                                              "every_days": 365}, tok)
+    sent = ctx.check_service()
+    assert sent == ["Т100АА26: Замена масла и фильтров — через 300 км. Купить: масло 40 л, фильтр масляный"]
+    assert ctx.pusher.sent[-1] == (("phone-meh",), "Скоро ТО", sent[0])
+    assert ctx.check_service() == []                                   # одно уведомление на работу
+    km["Т100АА26"] = 120900.0                                          # пробег прошёл срок → «пора»
+    assert ctx.check_service()[0].startswith("Т100АА26: Замена масла и фильтров — просрочено на 100 км")
+    r = call(public, "/api/mech/vehicles", token=tok)[1]
+    car = {v["plate"]: v for v in r["vehicles"]}["Т100АА26"]
+    assert car["stage"] == "due" and car["plans"][0]["id"] == pid and car["plans"][1]["stage"] == "ok"
+    assert [(a["plan_id"], a["stage"]) for a in r["alerts"]] == [(pid, "due")]
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        errors = []
+        # ---- приложение механика
+        phone = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, locale="ru-RU")
+        page = phone.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("window.Android = { notify() {}, requestPush() {}, requestLocation() {} };")
+        page.goto(APP_HTML.as_uri())
+        page.fill("#server", public)
+        page.fill("#login", "meh")
+        page.fill("#password", "parol-mehanika")
+        page.click("#enter")
+        expect(page.locator("article.alert-m").first).to_contain_text("Замена масла")
+        expect(page.locator("button.car-row[data-plate='Т100АА26']")).to_contain_text("121\xa0900 км")
+        page.screenshot(path=SHOTS / "app-mech-main.png")
+        page.click("button.car-row[data-plate='Т100АА26']")
+        expect(page.locator(f"article.plan-m[data-plan='{pid}']")).to_contain_text("Купить: масло 40 л")
+        page.screenshot(path=SHOTS / "app-mech-car.png", full_page=True)
+        page.locator(f"article.plan-m[data-plan='{pid}'] button.main").click()
+        expect(page.locator("#prompt-input")).to_have_value("121900")
+        page.click("#prompt-yes")
+        expect(page.locator(".toast")).to_contain_text("Отмечено")
+        expect(page.locator(f"article.plan-m[data-plan='{pid}']")).to_contain_text("через 5\xa0000 км")
+        phone.close()
+        # ---- кабинет механика
+        desk = browser.new_page(viewport={"width": 1366, "height": 900})
+        desk.on("pageerror", lambda e: errors.append(str(e)))
+        desk.goto(public + "/logist")
+        desk.fill("#l-login", "meh")
+        desk.fill("#l-pass", "parol-mehanika")
+        desk.click("#l-enter")
+        expect(desk.locator(".car-card[data-plate='Т100АА26']")).to_contain_text("121\xa0900 км")
+        expect(desk.locator(".car-card[data-plate='Т100АА26'] ul.plans li")).to_have_count(2)
+        desk.locator(".car-card[data-plate='Т100АА26'] .add-plan").click()
+        desk.fill("dialog input[name=name]", "Замена ремня ГРМ")
+        desk.fill("dialog input[name=every_km]", "60000")
+        desk.click("dialog button[type=submit]")
+        expect(desk.locator(".car-card[data-plate='Т100АА26'] ul.plans li")).to_have_count(3)
+        desk.screenshot(path=SHOTS / "mechanic-cabinet.png", full_page=True)
+        browser.close()
+    assert errors == []
+    log = call(public, "/api/mech/log?plate=" + "%D0%A2100%D0%90%D0%9026", token=tok)[1]
+    assert log[0]["name"] == "Замена масла и фильтров" and log[0]["km"] == 121900
+
+
+def test_driver_issue_to_mechanic_with_check(env, tmp_path):
+    """Водитель пишет механику «перегорела лампочка», механик ставит ✅ — водитель видит «Сделано» и получает пуш."""
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    call(public, "/api/logist/logists", "POST", {"login": "meh", "name": "Механик Пётр", "password": "parol-mehanika",
+                                                  "role": "mechanic"}, ctx.admin)
+    mtok = call(public, "/api/app/login", "POST", {"login": "meh", "password": "parol-mehanika"})[1]["token"]
+    call(public, "/api/logist/push-token", "POST", {"token": "phone-meh"}, mtok)
+    dtok = driver_token(public)
+    call(public, "/api/app/push-token", "POST", {"token": "phone-ivanov"}, dtok)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        errors = []
+        phone = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, locale="ru-RU")
+        page = phone.new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("window.Android = { notify() {}, requestPush() {}, requestLocation() {} };")
+        page.goto(APP_HTML.as_uri())
+        page.fill("#server", public)
+        page.fill("#login", "ivanov")
+        page.fill("#password", PASSWORD)
+        page.click("#enter")
+        page.click("#change-vehicle")
+        page.click("button.pick:has-text('Т100АА26')")
+        page.click("button.pick:has-text('АВ123477')")
+        if page.locator("#vehicle-done").count():
+            page.click("#vehicle-done")
+        page.click("#open-issues")
+        page.click("#save-issue")
+        expect(page.locator("#issue-error")).to_contain_text("Напишите")
+        page.fill("#issue-text", "Перегорела лампочка ближнего света слева")
+        page.set_input_files("#issue-photo-file", jpeg_file(page, tmp_path, "ФАРА", "fara.jpg"))
+        page.click("#save-issue")
+        expect(page.locator(".toast")).to_contain_text("Отправлено механику")
+        expect(page.locator("article.issue .st")).to_have_text("Ждёт")
+        page.fill("#issue-text", "Заменить щётки стеклоочистителя")
+        page.click("#save-issue")
+        expect(page.locator("article.issue")).to_have_count(2)
+        page.screenshot(path=SHOTS / "app-issue.png", full_page=True)
+        sent = [s for s in ctx.pusher.sent if s[0] == ("phone-meh",)]
+        assert sent[0][1] == "Водитель: Т100АА26" and "лампочка" in sent[0][2]
+        # механик в приложении: заявки сверху, ✅
+        mech = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, locale="ru-RU").new_page()
+        mech.on("pageerror", lambda e: errors.append(str(e)))
+        mech.add_init_script("window.Android = { notify() {}, requestPush() {}, requestLocation() {} };")
+        mech.goto(APP_HTML.as_uri())
+        mech.fill("#server", public)
+        mech.fill("#login", "meh")
+        mech.fill("#password", "parol-mehanika")
+        mech.click("#enter")
+        expect(mech.locator("article.issue-m")).to_have_count(2)
+        expect(mech.locator("button.car-row[data-plate='Т100АА26']")).to_contain_text("заявок: 2")
+        mech.screenshot(path=SHOTS / "app-mech-issues.png")
+        mech.locator("article.issue-m:has-text('лампочка') button.ok-btn").click()
+        mech.fill("#prompt-input", "заменил лампу H7")
+        mech.click("#prompt-yes")
+        expect(mech.locator(".toast")).to_contain_text("Отмечено")
+        expect(mech.locator("article.issue-m")).to_have_count(1)
+        assert ctx.pusher.sent[-1][0] == ("phone-ivanov",) and ctx.pusher.sent[-1][1] == "Механик: сделано ✅"
+        # кабинет механика: оставшаяся заявка, ✅ мышкой
+        desk = browser.new_page(viewport={"width": 1366, "height": 900})
+        desk.on("pageerror", lambda e: errors.append(str(e)))
+        desk.goto(public + "/logist")
+        desk.fill("#l-login", "meh")
+        desk.fill("#l-pass", "parol-mehanika")
+        desk.click("#l-enter")
+        expect(desk.locator("#mech-issues .issue-row")).to_have_count(1)
+        expect(desk.locator(".car-card[data-plate='Т100АА26'] .issue-row.done")).to_contain_text("заменил лампу H7")
+        desk.screenshot(path=SHOTS / "mechanic-issues.png", full_page=True)
+        desk.click("#mech-issues .ok-btn")
+        desk.click("dialog button[type=submit]")
+        expect(desk.locator("#mech-issues")).to_have_count(0)
+        # водитель видит ✅
+        page.goto(APP_HTML.as_uri())                                   # при запуске приложение забирает новое с сервера
+        expect(page.locator("#open-issues")).not_to_contain_text("ждут ремонта")
+        page.click("#open-issues")
+        expect(page.locator("article.issue.done")).to_have_count(2)
+        expect(page.locator("article.issue.done:has-text('лампочка')")).to_contain_text("заменил лампу H7")
+        page.screenshot(path=SHOTS / "app-issue-done.png", full_page=True)
+        browser.close()
+    assert errors == []
+    hist = call(public, "/api/mech/issues?plate=%D0%A2100%D0%90%D0%9026", token=mtok)[1]
+    assert len(hist) == 2 and all(h["done_at"] for h in hist)

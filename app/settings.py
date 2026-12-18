@@ -256,7 +256,7 @@ def apply_form(raw: dict, f: dict) -> dict:
     out["gas"] = {
         "enabled": bool(gs.get("enabled")),
         "name": (str(gs.get("name", "")).strip() or "газ")[:60],
-        "density": _num(gs.get("density", 0.54), "gas.density", e, 0.3, 1.5),
+        "density": _num(gs.get("density", 0.55), "gas.density", e, 0.3, 1.5),
         "show_liters": bool(gs.get("show_liters")),
     }
 

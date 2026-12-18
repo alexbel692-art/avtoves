@@ -48,14 +48,14 @@ def build_app(ctx) -> Starlette:
     def gas_cfg() -> dict:
         g = ctx.cfg.get("gas") or {}
         return {"enabled": bool(g.get("enabled", True)), "name": g.get("name") or "газ",
-                "density": float(g.get("density") or 0.54), "show_liters": bool(g.get("show_liters", True))}
+                "density": float(g.get("density") or 0.55), "show_liters": bool(g.get("show_liters", True))}
 
     def gas_info(t: dict) -> dict | None:
         """Газ по рейсу: в машине при въезде/выезде, сколько слито (+) или залито (−), литры."""
         if t.get("gas_in") is None:
             return None
         g = gas_cfg()
-        d = g["density"] or 0.54
+        d = g["density"] or 0.55
         g_in, g_out = t["gas_in"], t.get("gas_out")
         delta = round(g_in - g_out, 1) if g_out is not None else None
         tank = db.tank_volume(t.get("plate") or "", t.get("trailer") or "")

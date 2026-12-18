@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>АвтоВес Водитель</title>
+<title>АвтоВес</title>
 <style>
 /* Водитель в кабине: телефон на держателе, солнце, перчатки.
    Крупные цели (не меньше 56 px), главное — внизу под большим пальцем, цифры крупно. */
@@ -87,6 +87,14 @@ label.check-row:has(input:checked) { border-color: var(--blue); background: var(
 .daystrip { justify-content: space-between; text-align: left; border-radius: 14px; padding: 10px 16px; margin: 10px 0; box-shadow: none; font-weight: 400; }
 .daystrip span { color: var(--muted); font-size: 15px; line-height: 1.3; }
 .daystrip span small { display: block; font-size: 13.5px; }
+.issue-strip b svg { width: 22px; height: 22px; }
+.trip.issue .top2 span { white-space: normal; }
+.trip.issue .st { color: var(--muted); font-size: 14px; white-space: nowrap; }
+.trip.issue.done .st { color: #30a46c; }
+textarea { width: 100%; font: inherit; font-size: 17px; padding: 12px 14px; border-radius: 12px; border: 2px solid var(--line); background: var(--paper); color: var(--ink); box-sizing: border-box; resize: vertical; }
+.issue-m { border-left: 4px solid #f5a623; }
+.issue-m.done { border-left-color: #30a46c; opacity: .75; }
+.issue-m .ok-btn { width: 100%; margin-top: 8px; }
 .daystrip b { font-size: 24px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* заказы */
@@ -254,12 +262,31 @@ html.theme-sun .order .acts.go button, html.theme-sun .order .acts.one .stage { 
 .pay-pick button[aria-pressed="true"] { background: var(--blue); color: #fff; border-color: var(--blue); }
 .pay-pick button:last-child:nth-child(odd) { grid-column: 1 / -1; }
 #refuel-price:disabled { opacity: .5; }
+
+/* кладовщик и механик */
+.month-sw { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:10px 0 4px; }
+.month-sw button { width:56px; } .month-sw b { font-size:18px; text-transform:capitalize; }
+.card-m { background:var(--paper); border-radius:14px; padding:12px 16px; margin:12px 0; border:1px solid var(--line); }
+.card-m h2 { margin:2px 0 8px; } .mrow { display:flex; justify-content:space-between; padding:6px 0; border-top:1px solid var(--line); }
+.mrow.b b { font-size:20px; }
+.chip.st-bad { background:#fde7e5; color:var(--bad); } .chip.st-warn { background:var(--warn-soft); color:var(--warn); }
+.chip.st-ok { background:var(--ok-soft); color:var(--ok); } .chip.st-mute { background:var(--bg); color:var(--muted); }
+.car-row { display:flex; justify-content:space-between; align-items:center; gap:10px; background:var(--paper); border:2px solid var(--line);
+  padding:10px 12px; margin:8px 0; text-align:left; min-height:72px; }
+.car-row .l { display:flex; flex-direction:column; gap:4px; } .car-row .km { font-weight:700; }
+.car-row .r { display:flex; flex-direction:column; align-items:flex-end; gap:4px; } .car-row .r small { color:var(--muted); font-size:13px; text-align:right; }
+article.alert-m, article.plan-m { background:var(--paper); border-radius:12px; padding:10px 12px; margin:8px 0; border-left:6px solid var(--line); }
+article.st-bad { border-left-color:var(--bad); } article.st-warn { border-left-color:#e08a00; } article.st-ok { border-left-color:var(--ok); }
+article.plan-m .twin { margin-top:8px; } article.plan-m .parts { color:var(--ink); }
+.car-head { display:flex; align-items:center; gap:12px; margin:6px 0 12px; } .car-head span { color:var(--muted); }
+.theme-dark .chip.st-bad { background:#4a1c1a; } .theme-dark .car-row, .theme-dark .card-m, .theme-dark article.alert-m, .theme-dark article.plan-m { background:var(--paper); }
 </style>
 </head>
 <body>
 <main id="view"></main>
 <div id="overlay"></div>
 <script src="config.js"></script>
+<script src="staff.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

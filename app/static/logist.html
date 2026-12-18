@@ -579,6 +579,32 @@ html.dark .vcard { background:linear-gradient(180deg,#0f2240,#0b1a31); }
 html:not(.dark) .hero { background:linear-gradient(90deg, #0b1a31 0%, #0b1a31 30%, rgba(11,26,49,.55) 55%, rgba(11,26,49,0) 75%), url(/static/brand/header.jpg) right center / auto 100% no-repeat, #0b1a31; }
 html:not(.dark) .hero::after { background:none; }
 /* ---- «Сегодня» и «Базы»: карточки, мини-графики, ёмкости */
+.jk { font-size:12px; font-weight:700; padding:2px 8px; border-radius:10px; white-space:nowrap; background:rgba(127,127,127,.14); }
+.jk-receipt { background:rgba(48,164,108,.16); color:#30a46c; } .jk-loading { background:rgba(59,140,255,.16); color:#3b8cff; }
+.jk-unload { background:rgba(245,166,35,.18); color:#c27c0e; }
+.checks { display:flex; flex-wrap:wrap; gap:8px 16px; margin-top:6px; } .checks .check { display:flex; align-items:center; gap:6px; font-weight:400; }
+.checks input { width:auto; min-height:0; } .lbl { display:block; margin:10px 0; font-weight:600; }
+.tank-card .amt-t { font-size:14px; color:var(--muted); margin-top:-2px; }
+td.qty small { display:block; color:var(--muted); font-size:11px; } a.doc-photo { white-space:nowrap; }
+.badge.b-bad { background:rgba(229,72,77,.16); color:#e5484d; } .badge.b-warn { background:rgba(245,166,35,.18); color:#c27c0e; }
+.badge.b-ok { background:rgba(48,164,108,.16); color:#30a46c; } .badge.b-mute { background:rgba(127,127,127,.14); color:var(--muted); }
+.garage { display:grid; grid-template-columns:repeat(auto-fill,minmax(330px,1fr)); gap:14px; }
+.car-card { display:flex; flex-direction:column; gap:8px; } .car-h { display:flex; justify-content:space-between; align-items:flex-start; }
+.car-h .pl { font-size:20px; letter-spacing:.5px; } .car-h small { display:block; color:var(--muted); }
+.car-card .km { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; } .car-card .km .v { font-size:22px; font-weight:700; } .car-card .km small { color:var(--muted); }
+button.link { background:none; border:0; padding:0; min-height:0; color:var(--accent, #3b8cff); font-weight:600; cursor:pointer; }
+.issue-row { display:flex; gap:10px; align-items:flex-start; padding:8px 0; border-top:1px solid var(--line); }
+.issue-row:first-of-type { border-top:0; } .issue-row .s { color:var(--muted); font-size:13px; } .issue-row a { font-size:13px; }
+.issue-row.done { opacity:.7; } .ok-btn { min-height:32px; padding:2px 10px; white-space:nowrap; order:2; margin-left:auto; } .issue-row > div { flex:1; } .ok-mark { font-size:18px; width:38px; text-align:center; }
+.ok-mark.wait { color:#f5a623; font-size:28px; line-height:20px; }
+.car-issues { border:1px solid rgba(245,166,35,.45); border-radius:10px; padding:2px 10px; margin-bottom:8px; }
+ul.plans { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px; }
+ul.plans li { border:1px solid var(--line); border-left:4px solid #30a46c; border-radius:10px; padding:8px 10px; }
+ul.plans li.soon { border-left-color:#f5a623; } ul.plans li.due { border-left-color:#e5484d; } ul.plans li.unknown { border-left-color:var(--line); }
+ul.plans .s { color:var(--muted); font-size:13px; } ul.plans .parts { font-size:13px; margin-top:2px; }
+ul.plans .acts { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; } ul.plans .acts button { min-height:32px; padding:4px 10px; }
+.car-f { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:auto; font-size:14px; } .car-f .add-plan { margin-left:auto; }
+.mech-alert { display:flex; gap:10px; align-items:center; padding:8px 0; border-top:1px solid var(--line); } .mech-alert > div { flex:1; } .mech-alert .s { color:var(--muted); font-size:13px; }
 .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:12px; margin-bottom:18px; }
 .kpi { position:relative; background:var(--paper); border:1px solid var(--line); border-radius:12px; padding:12px 16px; text-align:left; font-weight:400; min-height:0; display:flex; justify-content:space-between; align-items:center; gap:8px; }
 button.kpi:hover { border-color:var(--accent); }
@@ -743,6 +769,21 @@ function form(title, fields, submitText, onSubmit) {
   const inputs = {};
   const body = fields.map((f) => {
     let input;
+    if (f.type === 'checks') {          // несколько галочек: значение — список отмеченных
+      const box = el('div', { class: 'checks', 'data-name': f.name }, f.options.map((o) => el('label', { class: 'check' },
+        el('input', { type: 'checkbox', value: o.value, checked: (f.value || []).map(String).includes(String(o.value)) }), o.label)));
+      box.getValue = () => [...box.querySelectorAll('input:checked')].map((i) => i.value);
+      inputs[f.name] = box;
+      return el('div', { class: 'lbl' }, f.label, box);
+    }
+    if (f.type === 'photo') {           // фото документа: сжимаем в JPEG до 1600 px
+      const file = el('input', { type: 'file', accept: 'image/*', name: f.name });
+      const box = el('div', { class: 'photo-pick' }, file);
+      box.getValue = () => box.dataset.jpeg || '';
+      file.addEventListener('change', async () => { box.dataset.jpeg = file.files[0] ? await toJpeg(file.files[0]) : ''; });
+      inputs[f.name] = box;
+      return el('label', null, f.label, box);
+    }
     if (f.options) {
       input = el('select', { name: f.name }, f.options.map((o) => el('option', { value: o.value, selected: String(o.value) === String(f.value ?? '') }, o.label)));
     } else {
@@ -755,7 +796,7 @@ function form(title, fields, submitText, onSubmit) {
     onsubmit: async (event) => {
       event.preventDefault();
       const values = {};
-      for (const [k, input] of Object.entries(inputs)) values[k] = input.value;
+      for (const [k, input] of Object.entries(inputs)) values[k] = input.getValue ? input.getValue() : input.value;
       try { await onSubmit(values); dlg.close(); render(); }
       catch (err) { error.textContent = err.message; }
     },
@@ -765,6 +806,29 @@ function form(title, fields, submitText, onSubmit) {
     el('button', { type: 'submit', class: 'primary' }, submitText))));
   dlg.showModal();
 }
+function toJpeg(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(img.src);
+      resolve(c.toDataURL('image/jpeg', 0.82));
+    };
+    img.onerror = () => reject(new Error('Не удалось открыть фото'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+async function download(path, name) {
+  const resp = await api(path);
+  const url = URL.createObjectURL(await resp.blob());
+  const a = el('a', { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+const T = (v) => (v === null || v === undefined ? '—' : fmt(Math.round(v * 1000) / 1000) + ' т');
+const KG = (v) => (v === null || v === undefined ? '—' : fmt(Math.round(v)) + ' кг');
 function confirmBox(text, yes, action) {
   const error = el('div', { class: 'error', role: 'alert' });
   dlg.replaceChildren(el('form', {
@@ -795,14 +859,18 @@ async function render() {
     // Администратор — отдельный пользователь: только пользователи и подключения. У логиста и менеджера их нет.
     const stockRole = me.role === 'stock';
     const groups = stockRole
-      ? [['', [['bases', 'Остатки на базах'], ['gascar', 'Газ по машинам']]], ['Настройки', [['logists', 'Мой пароль']]]]
+      ? [['', [['bases', 'Остатки на базах'], ['monthrep', 'Отчёт за месяц, т'], ['gascar', 'Газ по машинам'], ['dayrep', 'Отчёт за день'], ['fuel', 'Топливо по машинам']]], ['Настройки', [['logists', 'Мой пароль']]]]
+      : me.role === 'storekeeper'
+      ? [['', [['bases', 'Приход и остатки'], ['monthrep', 'Отчёт за месяц, т']]], ['Настройки', [['logists', 'Мой пароль']]]]
+      : me.role === 'mechanic'
+      ? [['', [['garage', 'Машины и ТО'], ['fuel', 'Топливо по машинам']]], ['Настройки', [['logists', 'Мой пароль']]]]
       : me.admin
-      ? [['Пользователи', [['logists', 'Логисты и менеджеры'], ['drivers', 'Водители']]],
+      ? [['Пользователи', [['logists', 'Сотрудники'], ['drivers', 'Водители']]],
         ['Подключения', [['amocrm', 'amoCRM'], ['stavtrack', 'Ставтрэк'], ['routing', 'Маршруты'], ['driverapp', 'Приложение водителя']]]]
       : manager
         ? [['', [['home', 'Сводка'], ['notices', badge], ['report', 'Выгрузки']]], ['Настройки', [['logists', 'Мой пароль']]]]
         : [['', [['today', 'Сегодня'], ['dispatch', 'Диспетчерская'], ['requests', 'Заявки amoCRM'], ['notices', badge], ['bases', 'Базы и остатки'], ['map', 'Карта'], ['orders', 'Заказы'], ['home', 'Сводка']]],
-          ['Учёт', [['report', 'Выгрузки'], ['gascar', 'Газ по машинам'], ['refuels', 'Дозаправки газом'], ['legs', 'Сверка с весами'], ['weighings', 'Взвешивания'], ['assignments', 'История назначений']]],
+          ['Учёт', [['dayrep', 'Отчёт за день'], ['monthrep', 'Базы за месяц, т'], ['report', 'Выгрузки'], ['gascar', 'Газ по машинам'], ['refuels', 'Дозаправки газом'], ['fuel', 'Топливо по машинам'], ['legs', 'Сверка с весами'], ['weighings', 'Взвешивания'], ['assignments', 'История назначений']]],
           ['Настройки', [['logists', 'Мой пароль']]]];      // раздел «Клиенты» пока скрыт
     const tabs = groups.flatMap(([, items]) => items);
     if (tab === 'search' && me.role === 'logist') tabs.push(['search', 'Поиск: ' + searchQ]);
@@ -812,7 +880,7 @@ async function render() {
     startLive();
     const head = el('aside', null,
       el('div', { class: 'brand' }, el('img', { src: '/static/brand/logo-mark.png', alt: '' }),
-        el('span', null, 'АвтоВес', el('small', null, me.admin ? 'Администратор' : stockRole ? 'Кабинет остатков и движения' : manager ? 'Кабинет менеджера' : 'Кабинет логиста')),
+        el('span', null, 'АвтоВес', el('small', null, me.admin ? 'Администратор' : stockRole ? 'Кабинет остатков и движения' : me.role === 'storekeeper' ? 'Кабинет кладовщика' : me.role === 'mechanic' ? 'Кабинет механика' : manager ? 'Кабинет менеджера' : 'Кабинет логиста')),
         el('span', { class: 'm-av', 'aria-hidden': 'true' }, initials(me.name || me.login))),
       me.role === 'logist' ? el('form', { class: 'search', role: 'search', onsubmit: (e) => { e.preventDefault(); const q = e.target.q.value.trim(); if (q.length >= 2) { searchQ = q; tab = 'search'; render(); } } },
         el('input', { name: 'q', id: 'search', type: 'search', placeholder: 'Поиск: клиент, телефон, машина', value: tab === 'search' ? searchQ : '', 'aria-label': 'Поиск' }), navIcon('search')) : null,
@@ -838,7 +906,7 @@ async function render() {
           el('span', { class: 'nm' }, el('b', null, me.name || me.login),
             el('button', { id: 'logout', onclick: logout }, 'Выйти (' + me.login + ')')),
           el('button', { class: 'out', 'aria-label': 'Выйти', title: 'Выйти', onclick: logout }, navIcon('logout', 'bi')))));
-    const body = await ({ home: renderHome, notices: renderNotices, map: renderMap, orders: renderOrders, requests: renderRequests, bases: renderBases, gascar: renderGasCar, today: renderToday, dispatch: renderDispatch, search: renderSearch, refuels: renderRefuels, amocrm: renderAmo, report: renderReport, legs: renderLegs, weighings: renderWeighings, clients: renderClients, drivers: renderDrivers, logists: renderLogists, stavtrack: renderStavtrack, routing: renderRouting, driverapp: renderDriverApp, assignments: renderAssignments })[tab]();
+    const body = await ({ home: renderHome, notices: renderNotices, map: renderMap, orders: renderOrders, requests: renderRequests, bases: renderBases, gascar: renderGasCar, today: renderToday, dispatch: renderDispatch, search: renderSearch, refuels: renderRefuels, amocrm: renderAmo, report: renderReport, legs: renderLegs, weighings: renderWeighings, clients: renderClients, drivers: renderDrivers, logists: renderLogists, stavtrack: renderStavtrack, routing: renderRouting, driverapp: renderDriverApp, assignments: renderAssignments, dayrep: renderDayRep, monthrep: renderMonthRep, garage: renderGarage, fuel: renderFuel })[tab]();
     if (run !== renderCount) return;
     view.className = 'app';
     // шапка с картинкой: заголовок и пояснение страницы поверх
@@ -1424,6 +1492,9 @@ const NAV_ICONS = {
   cube: 'M12 3 20 7.5v9L12 21l-8-4.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9', chevron: 'M6 9l6 6 6-6', filter: 'M3 5h18l-7 8v6l-4-2v-4z',
   user: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 8 0 0 1 16 0', logout: 'M15 4h4a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-4M10 17l5-5-5-5M15 12H3',
   sun: 'M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+  dayrep: 'M5 4h14v17H5zM9 2v4M15 2v4M5 9h14M8.5 13h7M8.5 17h4', monthrep: 'M4 20h16M6 17V11M10 17V7M14 17v-4M18 17V9M4 4h16',
+  garage: 'M14.7 6.3a4 4 0 0 0-5.4 5.3L3 18l3 3 6.4-6.3a4 4 0 0 0 5.3-5.4l-2.6 2.6-2.3-.6-.6-2.3z',
+  fuel: 'M4 20V5a1.5 1.5 0 0 1 1.5-1.5h7A1.5 1.5 0 0 1 14 5v15M3 20h12M6.5 8h5M14 9h2.5a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 0 3 0V8l-3-3',
   moon: 'M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z', info: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5M12 8h.01',
 };
 function navIcon(id, cls) {
@@ -2310,8 +2381,9 @@ async function renderStavtrack() {
 let baseMonth = today.slice(0, 7);
 let baseTimer = null;
 async function renderBases() {
+  const store = me.role === 'storekeeper';
   const [r, fleet] = await Promise.all([api('/api/logist/bases?month=' + baseMonth),
-    api('/api/logist/fleet-gas').catch(() => ({ trucks: [], sensor: false, total_l: 0, capacity_l: 0 }))]);
+    store ? null : api('/api/logist/fleet-gas').catch(() => ({ trucks: [], sensor: false, total_l: 0, capacity_l: 0 }))]);
   clearTimeout(baseTimer);
   baseTimer = setTimeout(() => { if (tab === 'bases' && !dlg.open) render(); }, 60000);   // остатки обновляются сами
   const L = (v) => fmt(Math.round(v)) + ' л';
@@ -2322,11 +2394,12 @@ async function renderBases() {
     const fields = [
       { name: 'base_id', label: 'База', value: baseId || (active[0] || {}).id || '', options: active.map((b) => ({ value: b.id, label: b.name })) },
       { name: 'amount', label: { receipt: 'Сколько пришло', count: 'Остаток по замеру', loading: 'Сколько залили в машину', adjust: 'Поправка (со знаком минус — убрать)' }[kind], inputmode: 'decimal' },
-      { name: 'unit', label: 'Единицы', value: 'l', options: [{ value: 'l', label: 'литры' }, { value: 'kg', label: 'килограммы' }, { value: 't', label: 'тонны' }] },
+      // приход на базу и отгрузка в газовоз — в тоннах
+      { name: 'unit', label: 'Единицы', value: 't', options: [{ value: 't', label: 'тонны' }, { value: 'kg', label: 'килограммы' }, { value: 'l', label: 'литры' }] },
       { name: 'ts', label: 'Дата и время', type: 'datetime-local', value: nowLocal },
     ];
     if (kind === 'loading') fields.push({ name: 'plate', label: 'Машина (госномер)', maxlength: 20 });
-    if (kind === 'receipt') fields.push({ name: 'doc', label: 'Номер накладной', maxlength: 60 });
+    if (kind === 'receipt') fields.push({ name: 'doc', label: 'Номер накладной', maxlength: 60 }, { name: 'photo', label: 'Фото накладной', type: 'photo' });
     fields.push({ name: 'comment', label: 'Комментарий', maxlength: 200 });
     form(r.kinds[kind], fields, 'Записать', (v) => api('/api/logist/bases/moves', 'POST', { ...v, kind, base_id: Number(v.base_id) }));
   };
@@ -2369,25 +2442,34 @@ async function renderBases() {
             t.liters !== null ? el('span', null, ` ≈ ${fmt(t.liters)} л`) : null))))
       : tankSvg(b.pct),
     el('div', { class: 'amt' }, el('span', { class: 'v' }, fmt(opt.total ? b.total : b.liters) + ' л'), b.capacity_l ? ' из ' + fmt(Math.round(b.capacity_l)) + ' л' : null),
+    el('div', { class: 'amt-t', 'data-t': b.t }, '≈ ' + T(b.t)),
     !opt.total && b.tanks && b.tanks.length > 1 ? el('div', { class: 's' }, `${b.tanks.length} ёмкости; по ёмкостям — пропорционально объёму, датчиков в них нет`) : null,
     el('div', { class: 's' + (opt.bad ? ' bad' : '') }, opt.sub),
     canEdit && !opt.total ? el('button', { class: 'setcap add-tank', onclick: () => addTank(b) }, b.tanks && b.tanks.length ? '+ Добавить ёмкость' : '+ Указать ёмкости') : null);
   const icoBtn = (id, ico, label, onclick, primary) => el('button', { id, class: primary ? 'primary' : null, onclick }, navIcon(ico, 'bi'), label);
   return el('div', null,
-    el('p', { class: 'note' }, 'Остаток = остаток по замеру + приход по накладным − отгружено в газовозы. ' +
+    el('p', { class: 'note' }, store ? 'Вносите приход газа на базу в тоннах по накладной и прикладывайте её фото. Остаток пересчитывается сразу.' : 'Остаток = остаток по замеру + приход по накладным − отгружено в газовозы. Приход и отгрузка в газовозы — в тоннах. ' +
       (scaleBase ? `На базе ${scaleBase.name} отгрузка считается сама по взвешиваниям; на остальных её вносят вручную.` : 'Укажите в «Базы и весы», на какой базе стоят весы АвтоВес: там отгрузка будет считаться сама.')),
+    store ? el('div', { class: 'controls' }, icoBtn('base-receipt', 'plus', 'Приход газа по накладной', () => move('receipt'), true)) : null,
     canEdit ? el('div', { class: 'controls' },
       icoBtn('base-receipt', 'plus', 'Приход по накладной', () => move('receipt'), true),
       icoBtn('base-count', 'gauge', 'Остаток по замеру', () => move('count')),
       icoBtn('base-loading', 'swap', 'Отгрузка вручную', () => move('loading', (active.find((b) => !b.scale) || {}).id)),
       icoBtn('base-adjust', 'sliders', 'Поправка', () => move('adjust')),
-      icoBtn('base-setup', 'pin', 'Базы и весы', setup)) : null,
+      icoBtn('base-setup', 'pin', 'Базы и весы', setup),
+      icoBtn('base-add', 'plus', 'Добавить базу', () => form('Новая база', [
+        { name: 'name', label: 'Название базы', maxlength: 60 },
+        { name: 'tanks', label: 'Ёмкости: объём каждой, л, через запятую (можно позже)', inputmode: 'decimal' },
+      ], 'Добавить базу', async (v) => {
+        const res = await api('/api/logist/bases', 'POST', { name: v.name.trim() });
+        if (v.tanks.trim()) await api('/api/logist/bases', 'POST', { id: res.id, name: v.name.trim(), tanks: v.tanks });
+      }))) : null,
     el('div', { class: 'tanks', id: 'base-now' },
       r.now.bases.map((b) => tankCard(b, { name: b.name, bad: !b.count_ts,
-        sub: b.count_ts ? `замер ${when(b.count_ts)}: ${L(b.count_l)}; приход +${L(b.received_l)}, отгружено −${L(b.loaded_l)}` + (b.adjust_l ? `, поправки ${b.adjust_l > 0 ? '+' : ''}${L(b.adjust_l)}` : '')
+        sub: b.count_ts ? `замер ${when(b.count_ts)}: ${L(b.count_l)}; приход +${T(b.received_t)}, отгружено в газовозы −${T(b.loaded_kg / 1000)}` + (b.adjust_l ? `, поправки ${b.adjust_l > 0 ? '+' : ''}${L(b.adjust_l)}` : '')
           : 'Нет остатка по замеру — внесите его, от него идёт счёт' })),
-      tankCard(r.now, { total: true, name: 'Всего на базах', sub: 'обновлено ' + when(r.now.at) + ', само раз в минуту' })),
-    fleetBlock(fleet, r.now.total),
+      r.now.bases.length > 1 ? tankCard(r.now, { total: true, name: 'Всего на базах', sub: 'обновлено ' + when(r.now.at) + ', само раз в минуту' }) : null),
+    store ? null : fleetBlock(fleet, r.now.total),
     el('div', { class: 'cards2' },
       el('div', { class: 'card' },
         el('div', { class: 'card-h' }, el('h2', null, allTime ? 'Через базы за всё время' : 'Через базы за месяц'),
@@ -2396,21 +2478,23 @@ async function renderBases() {
               el('button', { 'aria-label': 'Следующий месяц', onclick: () => shiftMonth(1), disabled: !allTime && baseMonth >= today.slice(0, 7) }, '›')),
             el('button', { id: 'base-all', 'aria-pressed': String(allTime), onclick: () => { baseMonth = allTime ? today.slice(0, 7) : 'all'; render(); } }, 'Всё время'))),
         st.bases.length ? el('div', { class: 'scroll' }, el('table', { id: 'base-stats' },
-          el('thead', null, el('tr', null, el('th', null, 'База'), el('th', { class: 'num' }, 'Поступило'), el('th', { class: 'num' }, 'Отгружено в газовозы'), el('th', { class: 'num' }, 'Отвезено клиентам'))),
+          el('thead', null, el('tr', null, el('th', null, 'База'), el('th', { class: 'num' }, 'Поступило, т'), el('th', { class: 'num' }, 'Отгружено в газовозы, т'), el('th', { class: 'num' }, 'Отвезено клиентам, л'))),
           el('tbody', null, st.bases.map((b) => el('tr', null, el('td', null, el('details', null, el('summary', null, el('b', null, b.name)),
             el('table', { class: 'days' }, el('tbody', null, b.days.map((d) => el('tr', null, el('td', null, dayLabel(d.day)),
-              el('td', { class: 'num' }, d.received ? L(d.received) : ''), el('td', { class: 'num' }, d.loaded ? L(d.loaded) : ''), el('td', { class: 'num' }, d.delivered ? L(d.delivered) : ''))))))),
-            el('td', { class: 'num' }, L(b.received)), el('td', { class: 'num' }, L(b.loaded)), el('td', { class: 'num' }, L(b.delivered)))),
-            el('tr', { class: 'total-row' }, el('td', null, el('b', null, 'Обе базы вместе')), el('td', { class: 'num' }, el('b', null, L(st.total.received))),
-              el('td', { class: 'num' }, el('b', null, L(st.total.loaded))), el('td', { class: 'num' }, el('b', null, L(st.total.delivered)))))))
+              el('td', { class: 'num' }, d.received ? T(d.received * r.density / 1000) : ''), el('td', { class: 'num' }, d.loaded ? T(d.loaded * r.density / 1000) : ''), el('td', { class: 'num' }, d.delivered ? L(d.delivered) : ''))))))),
+            el('td', { class: 'num' }, T(b.received * r.density / 1000)), el('td', { class: 'num' }, T(b.loaded * r.density / 1000)), el('td', { class: 'num' }, L(b.delivered)))),
+            st.bases.length > 1 ? el('tr', { class: 'total-row' }, el('td', null, el('b', null, 'Все базы вместе')), el('td', { class: 'num' }, el('b', null, T(st.total.received * r.density / 1000))),
+              el('td', { class: 'num' }, el('b', null, T(st.total.loaded * r.density / 1000))), el('td', { class: 'num' }, el('b', null, L(st.total.delivered)))) : null)))
           : el('p', { class: 'empty' }, allTime ? 'Движения газа ещё не было.' : 'За этот месяц движения газа нет.')),
       el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, allTime ? 'Движение газа за всё время' : 'Движение газа за месяц')),
         r.moves.length ? el('div', { class: 'scroll' }, el('table', { id: 'base-moves' },
-          el('thead', null, el('tr', null, ['Время', 'База', 'Что', 'Машина'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Литры'), ['Накладная', 'Комментарий', ''].map((t) => el('th', null, t)))),
-          el('tbody', null, r.moves.map((m) => el('tr', null, el('td', null, when(m.ts)), el('td', null, m.base), el('td', null, r.kinds[m.kind] + (m.source === 'scale' ? ' (весы)' : '')),
+          el('thead', null, el('tr', null, ['Время', 'База', 'Что', 'Машина'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Количество'), ['Накладная', 'Комментарий', ''].map((t) => el('th', null, t)))),
+          el('tbody', null, r.moves.map((m) => el('tr', { 'data-move': m.id }, el('td', null, when(m.ts)), el('td', null, m.base), el('td', null, r.kinds[m.kind] + (m.source === 'scale' ? ' (весы)' : '')),
             el('td', null, m.plate + (m.trailer ? ' + ' + m.trailer : '')),
-            el('td', { class: 'num' }, (m.kind === 'loading' ? '−' : m.kind === 'receipt' ? '+' : '') + fmt(m.liters)), el('td', null, m.doc), el('td', null, m.comment),
-            el('td', null, canEdit && m.source === 'manual' ? el('button', { onclick: () => confirmBox(`Удалить запись: ${r.kinds[m.kind]}, ${m.base}, ${fmt(m.liters)} л?`, 'Удалить', () => api('/api/logist/bases/moves/' + m.id, 'DELETE')) }, 'Удалить') : null))))))
+            // приход и отгрузка в газовоз — тонны; литры мелко
+            el('td', { class: 'num qty' }, (m.kind === 'loading' ? '−' : m.kind === 'receipt' ? '+' : '') + T(m.kind === 'loading' ? m.kg / 1000 : m.t), el('small', null, fmt(m.liters) + ' л')),
+            el('td', null, m.doc, m.photo ? el('a', { class: 'doc-photo', href: `/api/logist/base-doc/${m.id}?t=${encodeURIComponent(token)}`, target: '_blank', rel: 'noopener' }, ' фото') : null), el('td', null, m.created_by && store ? m.comment : [m.comment, m.created_by && m.source === 'manual' ? el('small', { class: 'by' }, ' · ' + m.created_by) : null]),
+            el('td', null, (canEdit && m.source === 'manual') || (store && m.mine) ? el('button', { onclick: () => confirmBox(`Удалить запись: ${r.kinds[m.kind]}, ${m.base}, ${T(m.kind === 'loading' ? m.kg / 1000 : m.t)}?`, 'Удалить', () => api('/api/logist/bases/moves/' + m.id, 'DELETE')) }, 'Удалить') : null))))))
           : el('p', { class: 'empty' }, 'Записей нет.'))),
     gasLegend());
 }
@@ -2562,6 +2646,180 @@ async function renderAssignments() {
         : el('div', { class: 'empty-state small' }, emptyTruck(), el('p', null, 'За эти дни назначений не было. Назначают машину в «Диспетчерской».'))));
 }
 
+// ---- отчёт за день: сколько газа слили водители (литры, килограммы, тонны), приход и остатки на базах, топливо
+let dayRepDay = today;
+const kpiBox = (k, v, sub, id) => el('div', { class: 'kpi', id }, el('div', null, el('div', { class: 'k' }, k), el('div', { class: 'v' }, v), sub ? el('div', { class: 's' }, sub) : null));
+async function renderDayRep() {
+  const r = await api('/api/logist/day-report?day=' + dayRepDay);
+  const tbl = (id, head, rows, foot) => el('div', { class: 'scroll' }, el('table', { id },
+    el('thead', null, el('tr', null, head.map(([t, num]) => el('th', { class: num ? 'num' : null }, t)))),
+    el('tbody', null, rows, foot || null)));
+  const td = (v, num, b) => el('td', { class: num ? 'num' : null }, b ? el('b', null, v) : v);
+  return el('div', null,
+    el('p', { class: 'note' }, `Итог дня: сколько газа слили клиентам — в литрах и тоннах (плотность ${fmt(r.density)} кг/л), приход и остаток на базах, дозаправки и топливо. Выгружается в Excel.`),
+    el('div', { class: 'controls page-ctl' },
+      datePill('День', dayRepDay, (e) => { dayRepDay = e.target.value || today; render(); }, 'dayrep-day'),
+      el('button', { id: 'dayrep-xlsx', onclick: () => download('/api/logist/day-report.xlsx?day=' + dayRepDay, `otchet_${dayRepDay}.xlsx`) }, navIcon('report', 'bi'), 'Скачать Excel')),
+    el('div', { class: 'kpis' },
+      kpiBox('Слито клиентам', fmt(r.total_l) + ' л', T(r.total_t) + ' · ' + KG(r.total_kg), 'dayrep-total'),
+      kpiBox('Выгрузок', String(r.unloads), r.drivers.length + ' ' + (r.drivers.length === 1 ? 'водитель' : 'водителей')),
+      kpiBox('Пришло на базы', T(r.bases.reduce((a, b) => a + (b.received_t || 0), 0))),
+      kpiBox('Остаток на базах', T(r.bases.reduce((a, b) => a + (b.end_t || 0), 0)), 'на конец дня')),
+    el('section', { class: 'card l-card' }, el('div', { class: 'card-h' }, el('h2', null, 'Водители')),
+      r.drivers.length ? tbl('dayrep-drivers', [['Водитель'], ['Машина'], ['Выгрузок', 1], ['Литры', 1], ['Килограммы', 1], ['Тонны', 1]],
+        r.drivers.map((x) => el('tr', null, td(x.driver, 0, 1), td(x.plates), td(fmt(x.n), 1), td(fmt(x.liters), 1), td(fmt(x.kg), 1), td(T(x.t), 1, 1))),
+        el('tr', { class: 'total-row' }, td('Всего', 0, 1), td(''), td(fmt(r.unloads), 1, 1), td(fmt(r.total_l), 1, 1), td(fmt(r.total_kg), 1, 1), td(T(r.total_t), 1, 1)))
+        : el('p', { class: 'empty' }, 'В этот день выгрузок не было.')),
+    el('section', { class: 'card l-card' }, el('div', { class: 'card-h' }, el('h2', null, 'Базы')),
+      tbl('dayrep-bases', [['База'], ['Приход', 1], ['Отгружено в газовозы', 1], ['Остаток на конец дня', 1]],
+        r.bases.map((x) => el('tr', null, td(x.name, 0, 1), td(x.received_t ? T(x.received_t) : '—', 1), td(x.loaded_kg ? T(x.loaded_t) : '—', 1), td(T(x.end_t), 1, 1))))),
+    r.refuels.length || r.fuel.length ? el('div', { class: 'cards2' },
+      el('section', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, 'Дозаправки газом')),
+        r.refuels.length ? tbl('dayrep-refuels', [['Водитель'], ['Машина'], ['Тонны', 1], ['Литры', 1]],
+          r.refuels.map((x) => el('tr', null, td(x.driver), td(x.plate), td(T(x.t), 1, 1), td(fmt(x.liters), 1)))) : el('p', { class: 'empty' }, 'Не было.')),
+      el('section', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, 'Топливо (дизель)')),
+        r.fuel.length ? tbl('dayrep-fuel', [['Машина'], ['Заправок', 1], ['Литры', 1]],
+          r.fuel.map((x) => el('tr', null, td(x.plate, 0, 1), td(fmt(x.n), 1), td(fmt(x.liters), 1)))) : el('p', { class: 'empty' }, 'Не было.'))) : null,
+    // весь путь газа за день: приход на базу → загрузка в газовоз → слито клиенту, кто и сколько
+    el('section', { class: 'card l-card' }, el('div', { class: 'card-h' }, el('h2', null, 'Движение газа за день'),
+      el('small', null, 'пришло на базу → залили в газовоз → слили клиенту; у выгрузки — с какой базы газ')),
+      r.journal.length ? tbl('gas-journal', [['Время'], ['Что'], ['База'], ['Машина'], ['Кто'], ['Кому / откуда'], ['Количество', 1]],
+        r.journal.map((e) => el('tr', { class: 'j-' + e.kind },
+          td(e.ts.slice(11, 16)), td(el('span', { class: 'jk jk-' + e.kind }, JOURNAL[e.kind])), td(e.base || '—'), td(e.plate || '—'), td(e.who || '—'),
+          td([e.what || '', e.comment ? el('small', { style: 'display:block' }, e.comment) : null]),
+          td(e.kind === 'unload' ? fmt(e.liters) + ' л' : T(e.t), 1, 1))))
+        : el('p', { class: 'empty' }, 'Движения газа не было.')));
+}
+const JOURNAL = { receipt: 'Приход на базу', loading: 'Загрузка в газовоз', unload: 'Слито клиенту', refuel: 'Дозаправка в пути', count: 'Замер остатка', adjust: 'Поправка' };
+
+// ---- газ на базах за месяц в тоннах: остаток на начало, приход, отгрузка, остаток на конец
+let monthRepMonth = today.slice(0, 7);
+function monthSwitch(value, set, id) {
+  const shift = (n) => { const [y, m] = value.split('-').map(Number); const d = new Date(y, m - 1 + n, 1); set(`${d.getFullYear()}-${pad(d.getMonth() + 1)}`); };
+  const [y, m] = value.split('-').map(Number);
+  return el('div', { class: 'month-switch' }, el('button', { 'aria-label': 'Предыдущий месяц', onclick: () => shift(-1) }, '‹'),
+    el('b', { id }, new Date(y, m - 1, 1).toLocaleString('ru-RU', { month: 'long', year: 'numeric' })),
+    el('button', { 'aria-label': 'Следующий месяц', onclick: () => shift(1), disabled: value >= today.slice(0, 7) }, '›'));
+}
+async function renderMonthRep() {
+  const r = await api('/api/logist/bases/month-report?month=' + monthRepMonth);
+  const td = (v, b) => el('td', { class: 'num' }, b ? el('b', null, T(v)) : T(v));
+  return el('div', null,
+    el('p', { class: 'note' }, 'Отчёт на конец месяца в тоннах: сколько газа было на каждой базе 1-го числа, сколько пришло по накладным, сколько отгружено в газовозы и сколько осталось.'),
+    el('div', { class: 'controls page-ctl' }, monthSwitch(monthRepMonth, (v) => { monthRepMonth = v; render(); }, 'monthrep-month'),
+      el('button', { id: 'monthrep-xlsx', onclick: () => download('/api/logist/bases/month-report.xlsx?month=' + monthRepMonth, `ostatki_${monthRepMonth}.xlsx`) }, navIcon('report', 'bi'), 'Скачать Excel')),
+    el('section', { class: 'card l-card' },
+      r.bases.length ? el('div', { class: 'scroll' }, el('table', { id: 'monthrep' },
+        el('thead', null, el('tr', null, el('th', null, 'База'), ['Остаток на начало', 'Приход', 'Отгружено в газовозы', 'Поправки и замеры', 'Остаток на конец'].map((t) => el('th', { class: 'num' }, t)))),
+        el('tbody', null, r.bases.map((x) => el('tr', { 'data-base': x.id }, el('td', null, el('b', null, x.name), x.receipts ? el('small', { style: 'display:block' }, 'накладных: ' + x.receipts) : null),
+          td(x.start_t), td(x.received_t), td(x.loaded_t), td(x.other_t), td(x.end_t, true))),
+          r.bases.length > 1 ? el('tr', { class: 'total-row' }, el('td', null, el('b', null, 'Всего')), td(r.total.start_t, true), td(r.total.received_t, true), td(r.total.loaded_t, true), td(r.total.other_t, true), td(r.total.end_t, true)) : null)))
+        : el('p', { class: 'empty' }, 'Баз нет.')),
+    el('p', { class: 'hint' }, `Литры переводятся в тонны по плотности газа ${fmt(r.density)} кг/л (её меняет администратор в настройках).`));
+}
+
+// ---- механик: машины, пробег, ТО
+const STAGE = { due: ['Пора', 'b-bad'], soon: ['Скоро', 'b-warn'], ok: ['В порядке', 'b-ok'], unknown: ['Нет пробега', 'b-mute'], none: ['ТО не заведено', 'b-mute'] };
+function planLeft(p) {
+  const parts = [];
+  if (p.left_km !== null && p.left_km !== undefined) parts.push(p.left_km <= 0 ? `просрочено на ${fmt(-p.left_km)} км` : `через ${fmt(p.left_km)} км`);
+  if (p.left_days !== null && p.left_days !== undefined) parts.push(p.left_days <= 0 ? `просрочено на ${fmt(-p.left_days)} дн` : `через ${fmt(p.left_days)} дн (${p.due_day.slice(8, 10)}.${p.due_day.slice(5, 7)})`);
+  return parts.join(' или ') || 'нет пробега — укажите его';
+}
+function planForm(car, p) {
+  form(p ? `${car.plate}: ${p.name}` : `Работа ТО: ${car.plate}`, [
+    { name: 'name', label: 'Что сделать', value: p ? p.name : '', maxlength: 120 },
+    { name: 'every_km', label: 'Каждые, км (пусто — не по пробегу)', value: p && p.every_km ? String(p.every_km) : (p ? '' : '5000'), inputmode: 'numeric' },
+    { name: 'every_days', label: 'Или каждые, дней (пусто — не по сроку)', value: p && p.every_days ? String(p.every_days) : '', inputmode: 'numeric' },
+    { name: 'parts', label: 'Что закупить к работе', value: p ? p.parts : '', maxlength: 500 },
+    { name: 'last_km', label: 'Пробег при последнем ТО, км', value: p ? (p.last_km ?? '') : (car.km ?? ''), inputmode: 'numeric' },
+    { name: 'last_date', label: 'Дата последнего ТО', type: 'date', value: p ? (p.last_date || '') : today },
+    { name: 'warn_km', label: 'Предупредить за, км', value: String(p ? p.warn_km : 2000), inputmode: 'numeric' },
+    { name: 'warn_days', label: 'Предупредить за, дней', value: String(p ? p.warn_days : 7), inputmode: 'numeric' },
+  ], p ? 'Сохранить' : 'Добавить работу', (v) => api('/api/mech/plans', 'POST', { ...v, id: p ? p.id : undefined, plate: car.plate }));
+}
+async function renderGarage() {
+  const r = await api('/api/mech/vehicles');
+  const cars = r.vehicles.filter((v) => v.kind !== 'trailer' || v.plans.length);
+  const mileage = (car) => form('Пробег ' + car.plate, [{ name: 'km', label: 'Пробег по одометру на панели, км', value: car.km ?? '', inputmode: 'numeric' }],
+    'Сохранить', (v) => api('/api/mech/mileage', 'POST', { plate: car.plate, km: v.km }));
+  const done = (car, p) => form(`${car.plate}: ${p.name} — выполнено`, [
+    { name: 'km', label: 'Пробег, км', value: car.km ?? '', inputmode: 'numeric' }, { name: 'day', label: 'Дата', type: 'date', value: today },
+    { name: 'comment', label: 'Что сделали, комментарий', maxlength: 300 }], 'ТО выполнено', (v) => api(`/api/mech/plans/${p.id}/done`, 'POST', v));
+  const history = async (car) => {
+    const log = await api('/api/mech/log?plate=' + encodeURIComponent(car.plate));
+    dlg.className = '';
+    dlg.replaceChildren(el('form', { method: 'dialog' }, el('h2', null, 'История ТО: ' + car.plate),
+      log.length ? el('table', null, el('tbody', null, log.map((x) => el('tr', null, el('td', null, x.day.split('-').reverse().join('.')), el('td', null, el('b', null, x.name), x.comment ? el('small', { style: 'display:block' }, x.comment) : null),
+        el('td', { class: 'num' }, x.km !== null ? fmt(x.km) + ' км' : ''))))) : el('p', null, 'ТО ещё не отмечали.'),
+      el('div', { class: 'row-end' }, el('button', { class: 'primary' }, 'Закрыть'))));
+    dlg.showModal();
+  };
+  const chip = (stage) => el('span', { class: 'badge ' + STAGE[stage][1] }, STAGE[stage][0]);
+  // заявки водителей: механик ставит ✅ — водителю приходит «сделано»
+  const issueDone = (i) => form(`${i.plate}: ${i.text}`, [{ name: 'note', label: 'Что сделали, если нужно', maxlength: 300 }], '✅ Сделано',
+    (v) => api(`/api/mech/issues/${encodeURIComponent(i.id)}/done`, 'POST', v));
+  const issueRow = (i, withPlate) => el('div', { class: 'issue-row' + (i.done_at ? ' done' : ''), 'data-issue': i.id },
+    i.done_at ? el('span', { class: 'ok-mark', title: 'Сделано' }, '✅')
+      : me.role === 'mechanic' ? el('button', { class: 'ok-btn primary', onclick: () => issueDone(i) }, '✅ Сделано') : el('span', { class: 'ok-mark wait' }, '•'),
+    el('div', null, el('b', null, (withPlate ? i.plate + ': ' : '') + i.text),
+      el('div', { class: 's' }, i.driver + ' · ' + when(i.created) + (i.done_at ? ` · сделал ${i.done_by}` + (i.done_note ? ': ' + i.done_note : '') : '')),
+      i.photo ? el('a', { href: `/api/mech/issues/${encodeURIComponent(i.id)}/photo?t=${encodeURIComponent(token)}`, target: '_blank' }, 'фото') : null));
+  const openIssues = r.vehicles.flatMap((v) => v.issues.filter((i) => !i.done_at));
+  return el('div', null,
+    el('p', { class: 'note' }, 'Пробег приходит из Ставтрэка сам. Заведите по каждой машине работы ТО: через сколько километров или дней и что закупить. ' +
+      'За 2000 км или 7 дней до срока придёт уведомление «Скоро ТО», когда срок прошёл — «Пора ТО».'),
+    el('div', { class: 'controls page-ctl' },
+      me.role === 'mechanic' ? el('button', { id: 'mech-refresh', onclick: act('/api/mech/refresh') }, navIcon('swap', 'bi'), r.tracker ? 'Обновить пробег из Ставтрэка' : 'Проверить сроки ТО') : null),
+    openIssues.length ? el('section', { class: 'card mech-alerts', id: 'mech-issues' }, el('div', { class: 'card-h' }, el('h2', null, 'Заявки водителей'),
+      el('small', null, 'отметьте ✅, когда сделано — водитель получит уведомление')), openIssues.map((i) => issueRow(i, true))) : null,
+    r.alerts.length ? el('section', { class: 'card mech-alerts', id: 'mech-alerts' }, el('div', { class: 'card-h' }, el('h2', null, 'Уведомления')),
+      r.alerts.map((a) => el('div', { class: 'mech-alert ' + a.stage, 'data-plan': a.plan_id }, chip(a.stage),
+        el('div', null, el('b', null, a.plate + ': ' + a.name), el('div', { class: 's' }, a.text.split(' — ')[1] || '')),
+        me.role === 'mechanic' ? el('button', { onclick: act(`/api/mech/alerts/${a.plan_id}/seen`) }, 'Понятно') : null))) : null,
+    el('div', { class: 'garage', id: 'garage' }, cars.map((car) => el('section', { class: 'card car-card', 'data-plate': car.plate },
+      el('div', { class: 'car-h' }, el('div', null, el('b', { class: 'pl' }, car.plate), car.model ? el('small', null, car.model) : null), chip(car.stage)),
+      el('div', { class: 'km' }, el('span', { class: 'v' }, car.km !== null ? fmt(car.km) + ' км' : 'пробег не известен'),
+        el('small', null, car.km_src === 'tracker' ? 'по Ставтрэку' : car.km_src === 'manual' ? 'внесён вручную' : ''),
+        me.role === 'mechanic' ? el('button', { class: 'link', onclick: () => mileage(car) }, 'Сверить с одометром') : null),
+      car.issues.length ? el('div', { class: 'car-issues' }, car.issues.map((i) => issueRow(i, false))) : null,
+      car.plans.length ? el('ul', { class: 'plans' }, car.plans.map((p) => el('li', { class: p.stage, 'data-plan': p.id },
+        el('div', null, el('b', null, p.name), ' ', chip(p.stage)),
+        el('div', { class: 's' }, planLeft(p) + (p.every_km ? ` · каждые ${fmt(p.every_km)} км` : '') + (p.every_days ? ` · каждые ${p.every_days} дн` : '')),
+        p.parts ? el('div', { class: 'parts' }, 'Купить: ' + p.parts) : null,
+        me.role === 'mechanic' ? el('div', { class: 'acts' }, el('button', { class: 'primary', onclick: () => done(car, p) }, 'Выполнено'),
+          el('button', { onclick: () => planForm(car, p) }, 'Изменить'),
+          el('button', { onclick: () => confirmBox(`Убрать работу «${p.name}» у ${car.plate}?`, 'Убрать', () => api('/api/mech/plans/' + p.id, 'DELETE')) }, 'Убрать')) : null)))
+        : el('p', { class: 'empty' }, 'Работы ТО не заведены.'),
+      el('div', { class: 'car-f' }, el('span', null, 'Топливо за месяц: ', el('b', null, fmt(car.fuel_month_l) + ' л')),
+        el('button', { class: 'link', onclick: () => history(car) }, 'История ТО'),
+        me.role === 'mechanic' ? el('button', { class: 'add-plan', onclick: () => planForm(car) }, '+ Работа ТО') : null)))));
+}
+
+// ---- топливо (дизель) по машинам за месяц: водители вносят литры и фото чека в приложении
+let fuelMonth = today.slice(0, 7);
+async function renderFuel() {
+  const r = await api('/api/mech/fuel?month=' + fuelMonth);
+  return el('div', null,
+    el('p', { class: 'note' }, 'Заправки топливом из приложения водителя: литры и фото чека. Пробег берётся из Ставтрэка в момент заправки.'),
+    el('div', { class: 'controls page-ctl' }, monthSwitch(fuelMonth, (v) => { fuelMonth = v; render(); }, 'fuel-month')),
+    el('div', { class: 'kpis' }, kpiBox('Заправлено за месяц', fmt(r.total_l) + ' л', null, 'fuel-total'), kpiBox('Машин', String(r.cars.length))),
+    el('section', { class: 'card l-card' }, el('div', { class: 'card-h' }, el('h2', null, 'По машинам')),
+      r.cars.length ? el('div', { class: 'scroll' }, el('table', { id: 'fuel-cars' },
+        el('thead', null, el('tr', null, el('th', null, 'Машина'), ['Заправок', 'Литры', 'Пробег за месяц', 'Расход на 100 км'].map((t) => el('th', { class: 'num' }, t)))),
+        el('tbody', null, r.cars.map((c) => el('tr', { 'data-plate': c.plate }, el('td', null, el('b', null, c.plate)), el('td', { class: 'num' }, fmt(c.n)),
+          el('td', { class: 'num' }, el('b', null, fmt(c.liters))),
+          el('td', { class: 'num' }, c.run_km ? fmt(c.run_km) + ' км' : '—'),
+          el('td', { class: 'num' }, c.run_km ? fmt(Math.round(c.liters / c.run_km * 1000) / 10) + ' л' : '—'))))))
+        : el('p', { class: 'empty' }, 'В этом месяце заправок не было.')),
+    r.rows.length ? el('section', { class: 'card l-card' }, el('div', { class: 'card-h' }, el('h2', null, 'Все заправки')),
+      el('div', { class: 'scroll' }, el('table', { id: 'fuel-rows' },
+        el('thead', null, el('tr', null, ['Время', 'Машина', 'Водитель'].map((t) => el('th', null, t)), ['Литры', 'Пробег'].map((t) => el('th', { class: 'num' }, t)), el('th', null, 'Чек'))),
+        el('tbody', null, r.rows.map((x) => el('tr', null, el('td', null, when(x.ts)), el('td', null, x.plate), el('td', null, x.driver),
+          el('td', { class: 'num' }, fmt(x.liters)), el('td', { class: 'num' }, x.km !== null ? fmt(x.km) : '—'),
+          el('td', null, x.photo ? el('a', { href: `/api/mech/fuel/${encodeURIComponent(x.id)}/photo?t=${encodeURIComponent(token)}`, target: '_blank', rel: 'noopener' }, 'фото чека') : '—'))))))) : null);
+}
+
 const refuelFilter = { from: today, to: today };
 async function renderRefuels() {
   const [r, stations] = await Promise.all([api('/api/logist/refuels?' + query(refuelFilter)), api('/api/logist/stations')]);
@@ -2683,8 +2941,13 @@ async function renderLogists() {
   const list = await api('/api/logist/logists');
   const add = () => form('Добавить пользователя', [
     { name: 'name', label: 'Имя' }, { name: 'login', label: 'Логин' }, { name: 'password', label: 'Пароль, от 8 символов', type: 'password' },
-    { name: 'kind', label: 'Кто это', value: 'logist', options: [{ value: 'logist', label: 'Логист: заявки, заказы, клиенты, сверка' }, { value: 'manager', label: 'Менеджер: видит оплаты и счета своих клиентов' }, { value: 'stock', label: 'Кабинет остатков и движения: остатки на базах и газ по машинам за всё время, только просмотр' }, { value: 'admin', label: 'Администратор: пользователи и подключения' }] },
-  ], 'Добавить пользователя', (v) => api('/api/logist/logists', 'POST', { name: v.name, login: v.login, password: v.password, role: v.kind }));
+    { name: 'kind', label: 'Кто это', value: 'logist', options: [{ value: 'logist', label: 'Логист: заявки, заказы, клиенты, сверка' }, { value: 'manager', label: 'Менеджер: видит оплаты и счета своих клиентов' }, { value: 'stock', label: 'Кабинет остатков и движения: остатки на базах и газ по машинам за всё время, только просмотр' }, { value: 'storekeeper', label: 'Кладовщик: вносит приход газа на свои базы в тоннах и фото накладных (кабинет и приложение)' }, { value: 'mechanic', label: 'Механик: машины, пробег, ТО и топливо (кабинет и приложение)' }, { value: 'admin', label: 'Администратор: пользователи и подключения' }] },
+    { name: 'bases', label: 'Базы кладовщика (только для кладовщика)', type: 'checks', value: [], options: (me.all_bases || []).map((b) => ({ value: b.id, label: b.name })) },
+  ], 'Добавить пользователя', (v) => api('/api/logist/logists', 'POST', { name: v.name, login: v.login, password: v.password, role: v.kind, bases: v.bases }));
+  const baseNames = (ids) => String(ids || '').split(',').map((id) => ((me.all_bases || []).find((b) => String(b.id) === id) || {}).name).filter(Boolean).join(', ');
+  const setBases = (l) => form('Базы кладовщика: ' + (l.name || l.login), [
+    { name: 'bases', label: 'На какие базы вносит приход', type: 'checks', value: String(l.bases || '').split(','), options: (me.all_bases || []).map((b) => ({ value: b.id, label: b.name })) },
+  ], 'Сохранить', (v) => api('/api/logist/logists', 'POST', { id: l.id, bases: v.bases }));
   const pass = (l) => form('Новый пароль: ' + l.login, [{ name: 'password', label: 'Пароль, от 8 символов', type: 'password' }], 'Сменить пароль', async (v) => {
     const res = await api('/api/logist/logists', 'POST', { id: l.id, password: v.password });
     if (res.token) setToken(res.token);
@@ -2692,9 +2955,11 @@ async function renderLogists() {
   return el('div', null, me.admin ? el('div', { class: 'controls' }, el('button', { class: 'primary', id: 'add-logist', onclick: add }, 'Добавить пользователя')) : null,
     el('div', { class: 'scroll' }, el('table', { id: 'logists' },
       el('thead', null, el('tr', null, ['Логин', 'Имя', 'Права', ''].map((t) => el('th', null, t)))),
-      el('tbody', null, list.map((l) => el('tr', { class: l.active ? null : 'off' }, el('td', null, l.login), el('td', null, l.name), el('td', null, { admin: 'Администратор', manager: 'Менеджер', stock: 'Остатки и движение' }[l.role] || 'Логист'),
+      el('tbody', null, list.map((l) => el('tr', { class: l.active ? null : 'off' }, el('td', null, l.login), el('td', null, l.name), el('td', null, { admin: 'Администратор', manager: 'Менеджер', stock: 'Остатки и движение', storekeeper: 'Кладовщик', mechanic: 'Механик' }[l.role] || 'Логист',
+          l.role === 'storekeeper' ? el('small', { style: 'display:block' }, baseNames(l.bases) || 'базы не выбраны') : null),
         el('td', null, el('div', { class: 'actions' },
           me.admin || l.login === me.login ? el('button', { onclick: () => pass(l) }, 'Сменить пароль') : null,
+          me.admin && l.role === 'storekeeper' ? el('button', { onclick: () => setBases(l) }, 'Базы') : null,
           me.admin && l.login !== me.login ? el('button', { onclick: async () => { await api('/api/logist/logists', 'POST', { id: l.id, active: !l.active }); render(); } }, l.active ? 'Отключить' : 'Включить') : null))))))));
 }
 render();

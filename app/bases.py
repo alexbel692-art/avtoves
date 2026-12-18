@@ -51,6 +51,13 @@ def init(db):
         if "tanks" not in {r[1] for r in db.conn.execute("PRAGMA table_info(bases)")}:
             # ёмкости базы: объёмы через запятую, л. Общий объём базы — их сумма
             db.conn.execute("ALTER TABLE bases ADD COLUMN tanks TEXT NOT NULL DEFAULT ''")
+        have = {r[1] for r in db.conn.execute("PRAGMA table_info(base_moves)")}
+        # как ввели: количество и единицы (т / кг / л); фото накладной (путь в папке данных)
+        # driver_id, op_id — загрузку на базе записал водитель из приложения (op_id не даёт задвоить при повторной отправке)
+        for col, ddl in (("amount", "REAL"), ("unit", "TEXT NOT NULL DEFAULT ''"), ("photo", "TEXT NOT NULL DEFAULT ''"),
+                         ("driver_id", "INTEGER"), ("op_id", "TEXT")):
+            if col not in have:
+                db.conn.execute(f"ALTER TABLE base_moves ADD COLUMN {col} {ddl}")
         if not db.conn.execute("SELECT 1 FROM bases LIMIT 1").fetchone():
             for name in DEFAULT_BASES:
                 db.conn.execute("INSERT INTO bases(name) VALUES(?)", (name,))
@@ -83,7 +90,8 @@ def scale_loadings(db, density: float, start: str = "", end: str = "9999") -> li
                 "ORDER BY w2_ts", (start, end))
     return [{"id": f"t{r['id']}", "base_id": base[0]["id"], "kind": "loading", "source": "scale", "ts": r["w2_ts"],
              "plate": r["plate"], "trailer": r.get("trailer") or "",
-             "liters": round((r["gas_out"] - r["gas_in"]) / density), "doc": "", "comment": "по весам"}
+             "liters": round((r["gas_out"] - r["gas_in"]) / density), "kg": round(r["gas_out"] - r["gas_in"]),
+             "doc": "", "comment": "по весам"}
             for r in rows]
 
 
@@ -93,38 +101,88 @@ def manual_moves(db, start: str = "", end: str = "9999") -> list[dict]:
         "WHERE m.deleted IS NULL AND m.ts>=? AND m.ts<=? ORDER BY m.ts", (start, end))]
 
 
-def balances(db, density: float) -> dict:
-    """Остатки сейчас: по каждой базе и вместе."""
+def base_state(db, b: dict, density: float, before: str = "", loads: list | None = None) -> dict:
+    """Остаток базы на момент before (не включая его; '' — сейчас): от последнего замера до этого момента."""
+    end = before or "9999"
+    loads = scale_loadings(db, density) if loads is None else loads
+    count = db.q("SELECT * FROM base_moves WHERE base_id=? AND kind='count' AND deleted IS NULL AND ts<? "
+                 "ORDER BY ts DESC, id DESC LIMIT 1", (b["id"], end))
+    since = count[0]["ts"] if count else ""
+    moves = db.q("SELECT kind, liters FROM base_moves WHERE base_id=? AND deleted IS NULL AND kind<>'count' "
+                 "AND ts>? AND ts<?", (b["id"], since, end))
+    received = sum(m["liters"] for m in moves if m["kind"] == "receipt")
+    loaded = sum(m["liters"] for m in moves if m["kind"] == "loading")
+    adjust = sum(m["liters"] for m in moves if m["kind"] == "adjust")
+    if b["scale"]:
+        loaded += sum(x["liters"] for x in loads if since < x["ts"] < end and x["base_id"] == b["id"])
+    start = count[0]["liters"] if count else 0.0
+    return {"liters": round(start + received - loaded + adjust), "count": count[0] if count else None, "since": since,
+            "received": received, "loaded": loaded, "adjust": adjust}
+
+
+def tonnes(liters, density: float) -> float | None:
+    return None if liters is None else round(liters * density / 1000, 3)
+
+
+def balances(db, density: float, only: set | None = None) -> dict:
+    """Остатки сейчас: по каждой базе и вместе. only — id баз (кладовщик видит только свои)."""
     loads = scale_loadings(db, density)
     out = []
     for b in db.q("SELECT * FROM bases WHERE active=1 ORDER BY id"):
-        count = db.q("SELECT * FROM base_moves WHERE base_id=? AND kind='count' AND deleted IS NULL "
-                     "ORDER BY ts DESC, id DESC LIMIT 1", (b["id"],))
-        since = count[0]["ts"] if count else ""
-        moves = db.q("SELECT kind, liters FROM base_moves WHERE base_id=? AND deleted IS NULL AND kind<>'count' AND ts>?",
-                     (b["id"], since))
-        received = sum(m["liters"] for m in moves if m["kind"] == "receipt")
-        loaded = sum(m["liters"] for m in moves if m["kind"] == "loading")
-        adjust = sum(m["liters"] for m in moves if m["kind"] == "adjust")
-        if b["scale"]:
-            loaded += sum(x["liters"] for x in loads if x["ts"] > since and x["base_id"] == b["id"])
-        start = count[0]["liters"] if count else 0.0
-        liters = round(start + received - loaded + adjust)
+        if only is not None and b["id"] not in only:
+            continue
+        s = base_state(db, b, density, "", loads)
+        liters, count = s["liters"], s["count"]
         cap = b.get("capacity_l")
         pct = round(max(0, liters) / cap * 100, 1) if cap else None
         # по ёмкостям — пропорционально объёму: датчиков в ёмкостях нет, остаток известен по базе целиком
         tanks = [{"capacity_l": t, "liters": round(t * pct / 100) if pct is not None else None}
                  for t in tank_list(b.get("tanks"))]
         out.append({"id": b["id"], "name": b["name"], "scale": bool(b["scale"]), "capacity_l": cap, "tanks": tanks,
-                    "pct": pct,
-                    "liters": liters,
-                    "count_l": round(start) if count else None, "count_ts": since or None,
-                    "received_l": round(received), "loaded_l": round(loaded), "adjust_l": round(adjust)})
+                    "pct": pct, "liters": liters, "t": tonnes(liters, density),
+                    "count_l": round(count["liters"]) if count else None, "count_ts": s["since"] or None,
+                    "received_l": round(s["received"]), "loaded_l": round(s["loaded"]), "adjust_l": round(s["adjust"]),
+                    "received_t": tonnes(s["received"], density), "loaded_kg": round(s["loaded"] * density)})
     cap = sum(x["capacity_l"] or 0 for x in out)
     total = sum(x["liters"] for x in out)
-    return {"bases": out, "total": total, "capacity_l": cap or None,
-            "pct": round(max(0, total) / cap * 100, 1) if cap and all(x["capacity_l"] for x in out) else None,
+    return {"bases": out, "total": total, "t": tonnes(total, density), "capacity_l": cap or None,
+            "pct": round(max(0, total) / cap * 100, 1) if cap and out and all(x["capacity_l"] for x in out) else None,
             "at": datetime.now().isoformat(timespec="seconds")}
+
+
+def next_month(month: str) -> str:
+    y, m = int(month[:4]), int(month[5:7])
+    return f"{y + m // 12}-{m % 12 + 1:02d}"
+
+
+def month_report(db, density: float, month: str, only: set | None = None) -> dict:
+    """Отчёт за месяц в тоннах по каждой базе: остаток на начало, приход, отгружено в газовозы,
+    поправки и замеры, остаток на конец."""
+    start, end = month + "-01", next_month(month) + "-01"
+    loads = scale_loadings(db, density)
+    out = []
+    for b in db.q("SELECT * FROM bases ORDER BY id"):
+        if only is not None and b["id"] not in only:
+            continue
+        moves = db.q("SELECT kind, liters FROM base_moves WHERE base_id=? AND deleted IS NULL AND ts>=? AND ts<?",
+                     (b["id"], start, end))
+        if not b["active"] and not moves:
+            continue
+        a = base_state(db, b, density, start, loads)["liters"]
+        z = base_state(db, b, density, end, loads)["liters"]
+        received = sum(m["liters"] for m in moves if m["kind"] == "receipt")
+        loaded = sum(m["liters"] for m in moves if m["kind"] == "loading")
+        if b["scale"]:
+            loaded += sum(x["liters"] for x in loads if start <= x["ts"] < end and x["base_id"] == b["id"])
+        n_receipts = sum(1 for m in moves if m["kind"] == "receipt")
+        # всё, что не объясняется приходом и отгрузкой: поправки и разница по замерам
+        other = z - a - received + loaded
+        out.append({"id": b["id"], "name": b["name"], "start_t": tonnes(a, density), "received_t": tonnes(received, density),
+                    "loaded_t": tonnes(loaded, density), "other_t": tonnes(other, density), "end_t": tonnes(z, density),
+                    "start_l": a, "end_l": z, "receipts": n_receipts})
+    keys = ("start_t", "received_t", "loaded_t", "other_t", "end_t")
+    total = {k: round(sum(x[k] or 0 for x in out), 3) for k in keys}
+    return {"month": month, "bases": out, "total": total, "density": density}
 
 
 def loading_events(db, density: float) -> list[dict]:

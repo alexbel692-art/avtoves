@@ -283,6 +283,28 @@ class Stavtrack:
         same = [d for d in devs if plate_key(d["name"]) == key and d["id"] not in taken]
         return same[0] if len(same) == 1 else None      # только однозначное совпадение по госномеру
 
+    # ---- пробег для механика
+    def mileage_km(self, plate: str) -> float | None:
+        """Пробег машины по трекеру, км: датчик «одометр» в Ставтрэке, иначе пробег, который считает сам трекер.
+        Он может не совпадать с одометром на панели — механик сверяет его один раз, дальше идёт поправка."""
+        dev = self.device_for(plate)
+        if not dev:
+            return None
+        pos = self.positions().get(dev["id"])
+        if not pos:
+            return None
+        for r in self.readings(dev["id"], pos):
+            if r["type"] == "odometer" and isinstance(r["value"], (int, float)) and r["value"] > 0:
+                unit = str(r.get("unit") or "").lower()
+                return round(float(r["value"]) / (1 if "км" in unit or "km" in unit else 1000), 1) \
+                    if unit else round(float(r["value"]) / (1000 if r["value"] > 3_000_000 else 1), 1)
+        attrs = pos.get("attributes") or {}
+        for key in ("odometer", "totalDistance"):          # метры
+            v = attrs.get(key)
+            if isinstance(v, (int, float)) and v > 0:
+                return round(float(v) / 1000, 1)
+        return None
+
     # ---- показание ДУТ
     def fuel(self, plate: str) -> dict:
         """{'liters': float|None, 'pos_time': str|None, 'age_s': int|None, 'note': str, 'raw': dict}"""

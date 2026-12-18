@@ -541,8 +541,8 @@ def test_driver_app_and_logist_cabinet_in_browser(env):
         desk.fill("#l-pass", admin_password(ctx))
         desk.click("#l-enter")
         expect(desk.locator("aside .brand small")).to_have_text("Администратор")
-        expect(desk.locator("main h1")).to_have_text("Логисты и менеджеры")
-        expect(desk.locator("nav button[data-tab]")).to_have_text(["Логисты и менеджеры", "Водители", "amoCRM", "Ставтрэк",
+        expect(desk.locator("main h1")).to_have_text("Сотрудники")
+        expect(desk.locator("nav button[data-tab]")).to_have_text(["Сотрудники", "Водители", "amoCRM", "Ставтрэк",
                                                          "Маршруты", "Приложение водителя"])
         expect(desk.locator("#logists tbody tr")).to_have_count(2)
         expect(desk.locator("#logists")).to_contain_text("Администратор")
@@ -1514,8 +1514,11 @@ def test_lpg_percent_at_unload_and_refuels(env):
         if page.locator("#vehicle-done").count():
             page.click("#vehicle-done")
         page.click("#new-refuel")
+        page.click("#pick-gas")                                      # газ в цистерну, а не топливо в бак
         page.select_option("#station", label="АГЗС Газпром, Минское ш. 45 км")
-        page.fill("#refuel-liters", "3500")
+        page.fill("#refuel-tonnes", "1,89")                          # тонны; 1,89 т при 0,54 кг/л = 3 500 л
+        page.locator("#refuel-tonnes").dispatch_event("input")
+        expect(page.locator("#refuel-liters-hint")).to_contain_text("3\xa0500 л")
         page.click("#save-refuel")                                   # без фото накладной не записывается
         expect(page.locator("#refuel-error")).to_contain_text("накладную")
         shot = page.evaluate("""() => { const c = document.createElement('canvas'); c.width = 320; c.height = 200;
@@ -1533,7 +1536,7 @@ def test_lpg_percent_at_unload_and_refuels(env):
         page.click("#tab-day")
         # f1 (5 000 л) попадает в сегодняшний день, только если тест идёт не сразу после полуночи
         same_day = (t0 + timedelta(hours=1)).date() == datetime.now().date()
-        expect(page.locator("#refuel-total")).to_have_text("8\xa0500" if same_day else "3\xa0500")
+        expect(page.locator("#refuel-total")).to_have_text("4,59" if same_day else "1,89")      # тонны
         expect(page.locator(".trip.lpg, .meta.lpg").first).to_contain_text("20 %")
         page.screenshot(path=SHOTS / "app-day-refuel.png", full_page=True)
         # В кабинете: итог дозаправок, точки заправки карточками
@@ -1618,7 +1621,8 @@ def test_gas_stock_on_bases(env):
         expect(page.locator("#base-total .v")).to_contain_text("140")
         page.click("#base-receipt")
         page.select_option("dialog select[name=base_id]", label="Онуфриево")
-        page.fill("dialog input[name=amount]", "5000")
+        expect(page.locator("dialog select[name=unit]")).to_have_value("t")     # приход на базу — в тоннах
+        page.fill("dialog input[name=amount]", "2,7")                            # 2,7 т при 0,54 кг/л = 5 000 л
         page.fill("dialog input[name=doc]", "ТН-119")
         page.click("dialog button[type=submit]")
         expect(page.locator(f"[data-base='{ids['Онуфриево']}'] .v")).to_contain_text("105")
@@ -1938,7 +1942,7 @@ def test_stock_cabinet_balances_and_movement(env):
         page.fill("#l-pass", "parol-ostatkov")
         page.click("#l-enter")
         expect(page.locator("aside .brand small")).to_have_text("Кабинет остатков и движения")
-        expect(page.locator("nav button[data-tab]")).to_have_text(["Остатки на базах", "Газ по машинам", "Мой пароль"])
+        expect(page.locator("nav button[data-tab]")).to_have_text(["Остатки на базах", "Отчёт за месяц, т", "Газ по машинам", "Отчёт за день", "Топливо по машинам", "Мой пароль"])
         expect(page.locator("#base-receipt")).to_have_count(0)
         page.click("#base-all")
         expect(page.locator("#base-month")).to_have_text("всё время")
