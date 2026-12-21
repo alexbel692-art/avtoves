@@ -15,6 +15,8 @@ DEFAULTS = {
     "server": {"host": "0.0.0.0", "port": 8780, "api_token": "", "public_port": 8790},
     # сверка выгрузок с весами: расхождение больше tolerance_pct % (но не меньше tolerance_l литров) — уведомление
     "logist": {"tolerance_pct": 2, "tolerance_l": 100},
+    # откуда сервер берёт новые версии приложения водителя (выпуски GitHub); "" — не проверять
+    "app_update": {"repo": "alexbel692-art/avtoves"},
     "data_dir": "data",
     "scale": {
         "connection": "tcp://127.0.0.1:4001", "parser": "cas", "data_len": 8,

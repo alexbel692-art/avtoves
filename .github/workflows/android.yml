@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write          # выпуск (Release) с APK — из него сервер берёт обновление для телефонов
 
 jobs:
   apk:
@@ -35,6 +35,13 @@ jobs:
           else
             echo "::notice::Переменная AVTOVES_SERVER не задана — водитель вводит адрес сервера сам"
           fi
+      # Номер сборки — в приложение: по нему оно понимает, что на сервере есть версия новее
+      - name: Номер сборки
+        run: |
+          echo "BUILD=$(( ${{ github.run_number }} + 100 ))" >> "$GITHUB_ENV"
+          echo "APP_VERSION=$(sed -n "s/.*versionName '\(.*\)'.*/\1/p" android/app/build.gradle)" >> "$GITHUB_ENV"
+      - name: Номер сборки в приложение
+        run: echo "window.AVTOVES_BUILD = $BUILD;" >> android/app/src/main/assets/config.js
       # Уведомления через Google: файл настроек проекта Firebase берётся из секрета
       - name: Настройки Firebase
         id: firebase
@@ -90,3 +97,18 @@ jobs:
         with:
           name: AvtoVes-Voditel-GooglePlay-aab
           path: android/app/build/outputs/bundle/release/app-release.aab
+      # Выпуск на GitHub: подписанный APK + version.json. Сервер АвтоВес сам скачивает его и предлагает
+      # водителям «Обновить» в приложении. Только ветка v2 (рабочий сервер) и только с постоянным ключом.
+      - name: Выпуск для обновления в приложении
+        if: github.ref_name == 'v2' && steps.key.outputs.name == 'AvtoVes-Voditel-apk'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK: ${{ steps.key.outputs.apk }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/rel"
+          cp "$APK" "$RUNNER_TEMP/rel/AvtoVes.apk"
+          printf '{"build": %s, "version": "%s"}\n' "$BUILD" "$APP_VERSION" > "$RUNNER_TEMP/rel/version.json"
+          gh release create "app-$APP_VERSION-$BUILD" "$RUNNER_TEMP/rel/AvtoVes.apk" "$RUNNER_TEMP/rel/version.json" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "АвтоВес $APP_VERSION (сборка $BUILD)" \
+            --notes "Приложение водителя, кладовщика и механика. Телефоны обновляются сами через сервер АвтоВес."

@@ -31,6 +31,7 @@ from .plates import normalize as norm_plate
 from .routing import PRECISE, RouteError, Routing, best_order
 from . import bases as gas_bases
 from . import garage
+from .updates import Updates
 from .amocrm import ROLES as AMO_ROLES, AmoCRM, AmoError, clean_domain
 from .stavtrack import Stavtrack, StError, lpg_pct
 from .weighing import DriverError
@@ -326,7 +327,9 @@ def init_db(db):
                              ("phone", "TEXT NOT NULL DEFAULT ''"), ("amo_contact_id", "INTEGER")]),
                 ("orders", [("lat", "REAL"), ("lon", "REAL"), ("geo_precision", "TEXT NOT NULL DEFAULT ''"),
                             ("phone", "TEXT NOT NULL DEFAULT ''"), ("amo_lead_id", "INTEGER"),
-                            ("go_at", "TEXT"), ("here_at", "TEXT")]),          # водитель: «Еду к клиенту», «На месте»
+                            ("go_at", "TEXT"), ("here_at", "TEXT"),            # водитель: «Еду к клиенту», «На месте»
+                            # водитель передал заказ другому водителю: от кого и что написал
+                            ("pass_from", "TEXT NOT NULL DEFAULT ''"), ("pass_note", "TEXT NOT NULL DEFAULT ''")]),
                 ("unloads", [("order_id", "INTEGER"), ("paid", "TEXT NOT NULL DEFAULT ''"), ("paid_at", "TEXT"),
                              ("paid_by", "TEXT NOT NULL DEFAULT ''"),
                              ("seal", "TEXT NOT NULL DEFAULT ''"),        # номер пломбы на ёмкости клиента
@@ -500,6 +503,12 @@ def build_routes(ctx, public: bool) -> list[Route]:
     init_db(db)
     gas_bases.init(db)
     garage.init(db)
+    upd = getattr(ctx, "updates", None) or Updates(ctx.cfg["data_dir"], (ctx.cfg.get("app_update") or {}).get("repo", ""))
+    ctx.updates = upd
+    # передачи заказов между водителями — для логиста: кто, кому, почему
+    db.x("CREATE TABLE IF NOT EXISTS order_passes (id INTEGER PRIMARY KEY, op_id TEXT UNIQUE, order_id INTEGER NOT NULL, "
+         "from_id INTEGER, from_name TEXT NOT NULL, to_id INTEGER, to_name TEXT NOT NULL, comment TEXT NOT NULL DEFAULT '', "
+         "at TEXT NOT NULL)")
     # плотность газа сейчас 0,55 кг/л (со слов заказчика): старое значение 0,54 в настройках меняем один раз
     if getattr(ctx, "config_path", "") and not db.q("SELECT 1 FROM kv WHERE key='density_055'"):
         try:
@@ -849,11 +858,13 @@ def build_routes(ctx, public: bool) -> list[Route]:
             "state_text": c["state_text"], "warning": c["warning"],
             "clients": db.q("SELECT id, name, private FROM clients WHERE active=1 ORDER BY name"),
             "orders": db.q("SELECT o.id, o.client_id, c.name AS client, c.private, o.address, o.liters, o.day, o.note, o.phone, "
-                           "o.go_at, o.here_at, "
+                           "o.go_at, o.here_at, o.pass_from, o.pass_note, "
                            "COALESCE(o.lat, c.lat) AS lat, COALESCE(o.lon, c.lon) AS lon "
                            "FROM orders o JOIN clients c ON c.id=o.client_id "
                            "WHERE o.driver_id=? AND o.status='new' ORDER BY o.day, o.pos, o.id", (d["id"],)),
             "push": pusher.ready(),
+            # кому можно передать заказ
+            "colleagues": db.q("SELECT id, name FROM drivers WHERE active=1 AND login<>'' AND id<>? ORDER BY name", (d["id"],)),
             "unloads": [unload_json(r) for r in mine],
             "stations": db.q("SELECT id, name, address FROM fuel_stations WHERE active=1 ORDER BY name"),
             "refuels": db.q("SELECT id, plate, station, liters, tonnes, ts, comment FROM refuels WHERE driver_id=? "
@@ -1188,6 +1199,32 @@ def build_routes(ctx, public: bool) -> list[Route]:
         db.x("UPDATE orders SET status='failed', reason=?, closed=? WHERE id=?",
              (text(op.get("reason"), "Причина", 200), local_ts(op.get("at")), found[0]["id"]))
 
+    def apply_order_pass(d: dict, op: dict):
+        """Водитель передаёт свой заказ другому водителю с комментарием: заказ уходит тому в приложение,
+        логист видит это в «Уведомлениях», в заявках amoCRM водитель меняется сам."""
+        pid = text(op.get("id"), "Код передачи", 64)
+        if db.q("SELECT 1 FROM order_passes WHERE op_id=?", (pid,)):
+            return
+        found = db.q("SELECT o.*, c.name AS client FROM orders o JOIN clients c ON c.id=o.client_id WHERE o.id=?",
+                     (op.get("order_id"),))
+        if not found or found[0]["driver_id"] != d["id"]:
+            raise Bad("Заказ уже не ваш: его забрал логист или другой водитель")
+        o = found[0]
+        if o["status"] != "new":
+            raise Bad("Заказ уже закрыт")
+        to = db.q("SELECT id, name FROM drivers WHERE id=? AND active=1 AND login<>''", (op.get("to_driver_id"),))
+        if not to or to[0]["id"] == d["id"]:
+            raise Bad("Выберите водителя, которому передать заказ")
+        to = to[0]
+        note = text(op.get("comment"), "Комментарий", 300, False)
+        pos = db.q("SELECT COALESCE(MAX(pos),0)+1 AS p FROM orders WHERE driver_id=? AND day=?", (to["id"], o["day"]))[0]["p"]
+        db.x("UPDATE orders SET driver_id=?, pos=?, go_at=NULL, here_at=NULL, pass_from=?, pass_note=? WHERE id=?",
+             (to["id"], pos, d["name"], note, o["id"]))
+        db.x("INSERT INTO order_passes(op_id,order_id,from_id,from_name,to_id,to_name,comment,at) VALUES(?,?,?,?,?,?,?,?)",
+             (pid, o["id"], d["id"], d["name"], to["id"], to["name"], note, local_ts(op.get("at"))))
+        push(to["id"], f"Заказ от {d['name']}", f"{o['client']}: {o['liters']:g} л" + (f". {note}" if note else ""))
+        ctx.ctrl.event(f"{d['name']} передал заказ «{o['client']}» водителю {to['name']}" + (f": {note}" if note else ""))
+
     def apply_delete(d: dict, op: dict):
         rows = db.q("SELECT * FROM unloads WHERE id=?", (str(op.get("unload_id")),))
         if not rows or rows[0]["deleted"]:
@@ -1204,6 +1241,22 @@ def build_routes(ctx, public: bool) -> list[Route]:
             db.x("UPDATE orders SET status='new', closed=NULL, unload_id=NULL WHERE id=? AND status='done'",
                  (r["order_id"],))
         refresh_invoice(r["id"])
+
+    @handler
+    async def app_update(request: Request):
+        """Последняя версия приложения: телефон сравнивает со своей сборкой и предлагает «Обновить»."""
+        info = upd.latest()
+        if not upd.apk():
+            return JSONResponse({"build": 0})
+        return JSONResponse({"build": info["build"], "version": info["version"], "size": info["size"],
+                             "url": "/api/app/update.apk"}, headers={"Cache-Control": "no-store"})
+
+    @handler
+    async def app_update_apk(request: Request):
+        f = upd.apk()
+        if not f:
+            raise Bad("Обновления нет", 404)
+        return FileResponse(f, media_type="application/vnd.android.package-archive", filename="AvtoVes.apk")
 
     @handler
     async def app_push_token(request: Request):
@@ -1237,7 +1290,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
             try:
                 kinds = {"unload": apply_unload, "delete": apply_delete, "order_fail": apply_order_fail,
                          "refuel": apply_refuel, "order_status": apply_order_status, "fuel": apply_fuel,
-                         "base_load": apply_base_load, "issue": apply_issue}
+                         "base_load": apply_base_load, "issue": apply_issue, "order_pass": apply_order_pass}
                 if not isinstance(op, dict) or op.get("type") not in kinds:
                     raise Bad("Неизвестный тип записи")
                 kinds[op["type"]](d, op)
@@ -1792,6 +1845,13 @@ def build_routes(ctx, public: bool) -> list[Route]:
                     "WHERE o.status='failed' AND o.day>=? AND CAST(o.id AS TEXT) NOT IN "
                     "(SELECT ref FROM notes_done WHERE kind='order') ORDER BY o.closed DESC", (since,))
 
+    def passed_orders() -> list[dict]:
+        since = (datetime.now() - timedelta(days=14)).isoformat(timespec="seconds")
+        return db.q("SELECT p.id, p.at, p.from_name, p.to_name, p.comment, o.day, o.liters, c.name AS client "
+                    "FROM order_passes p JOIN orders o ON o.id=p.order_id JOIN clients c ON c.id=o.client_id "
+                    "WHERE p.at>=? AND CAST(p.id AS TEXT) NOT IN (SELECT ref FROM notes_done WHERE kind='pass') "
+                    "ORDER BY p.at DESC", (since,))
+
     def notice_count(owner: int | None = None) -> int:
         mine, args = ("", ()) if owner is None else (" AND c.manager_id=?", (owner,))
         n = db.q("SELECT COUNT(*) AS n FROM unloads u JOIN clients c ON c.id=u.client_id WHERE u.deleted IS NULL "
@@ -1799,7 +1859,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         if owner is not None:
             return n
         n += db.q("SELECT COUNT(*) AS n FROM clients WHERE reviewed=0 AND active=1")[0]["n"]
-        return n + len(bad_legs()) + len(failed_orders()) + len(fleet_alert_list())
+        return n + len(bad_legs()) + len(failed_orders()) + len(passed_orders()) + len(fleet_alert_list())
 
     @handler
     async def notices(request: Request):
@@ -1823,6 +1883,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
             "unpaid": [row(r) for r in unpaid],
             "legs": [] if owner else bad_legs(),
             "failed_orders": [] if owner else failed_orders(),
+            "passed_orders": [] if owner else passed_orders(),
             "fleet_alerts": [] if owner else fleet_alert_list(),
             "new_clients": [] if owner else db.q("SELECT id, name FROM clients WHERE reviewed=0 AND active=1 ORDER BY name"),
             "count": notice_count(owner),
@@ -1855,6 +1916,12 @@ def build_routes(ctx, public: bool) -> list[Route]:
     async def order_note_done(request: Request):
         logist_of(request)
         db.x("INSERT OR IGNORE INTO notes_done(kind, ref) VALUES('order', ?)", (str(int(request.path_params["oid"])),))
+        return JSONResponse({"ok": True})
+
+    @handler
+    async def pass_note_done(request: Request):
+        logist_of(request)
+        db.x("INSERT OR IGNORE INTO notes_done(kind, ref) VALUES('pass', ?)", (str(int(request.path_params["pid"])),))
         return JSONResponse({"ok": True})
 
     # ---- заказы водителям
@@ -1905,6 +1972,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 or old[0]["status"] != "new" or (old[0]["phone"] or "") != phone
             db.x("UPDATE orders SET client_id=?,address=?,liters=?,driver_id=?,day=?,note=?,status='new',reason='',"
                  "closed=NULL, phone=? WHERE id=?", (*f, phone, oid))
+            if old[0]["driver_id"] != f[3]:
+                db.x("UPDATE orders SET pass_from='', pass_note='' WHERE id=?", (oid,))
             if old[0]["driver_id"] != f[3] and old[0]["status"] == "new":
                 push(old[0]["driver_id"], "Заказ снят", f"{client['name']}: заказ передан другому водителю")
             if changed or not quiet:
@@ -3134,7 +3203,21 @@ def build_routes(ctx, public: bool) -> list[Route]:
             if kg is None:
                 return None
             return {"kg": kg, "l": round(kg / dens), "fuel_counted": fuel_used is not None}
+
+        tares: dict[str, float | None] = {}
+
+        def no_tare(w) -> list[str]:
+            """Кому из сцепки не записана тара (пустой вес) — без неё газ по весам не посчитать."""
+            out = []
+            for p in (w["plate"], w.get("trailer") or ""):
+                if p:
+                    if p not in tares:
+                        tares[p] = (db.vehicle(p) or {}).get("tare")
+                    if not tares[p]:
+                        out.append(p)
+            return out
         return JSONResponse([{
+            "no_tare": no_tare(w) if w["plate"] else [],
             "id": w["id"], "ts": w["ts"], "plate": w["plate"], "trailer": w.get("trailer") or "", "weight": w["weight"],
             "kind": w.get("kind") or "", "source": w.get("source") or "", "driver": w.get("driver") or "",
             "fuel": w.get("fuel"), "fuel_note": w.get("fuel_note") or "",
@@ -3638,6 +3721,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/app/weigh", app_weigh, methods=["POST"]),
         Route("/api/app/sync", app_sync, methods=["POST"]),
         Route("/api/app/push-token", app_push_token, methods=["POST"]),
+        Route("/api/app/update", app_update),
+        Route("/api/app/update.apk", app_update_apk),
         Route("/api/app/photo/{path:path}", app_photo),
         Route("/logist", logist_page),
         Route("/privacy", privacy_page),
@@ -3663,6 +3748,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/orders/route", orders_route, methods=["POST"]),
         Route("/api/logist/routing", routing_api, methods=["GET", "POST"]),
         Route("/api/logist/orders/{oid:int}/seen", order_note_done, methods=["POST"]),
+        Route("/api/logist/passes/{pid:int}/seen", pass_note_done, methods=["POST"]),
         Route("/api/logist/amo/leads", amo_leads),
         Route("/api/logist/stations", stations_api, methods=["GET", "POST"]),
         Route("/api/logist/bases", bases_api, methods=["GET", "POST"]),

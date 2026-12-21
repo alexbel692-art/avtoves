@@ -353,16 +353,16 @@ details.tableview summary { cursor:pointer; color:var(--muted); }
 #requests .plate { font-size:13px; font-weight:700; margin-top:4px; }
 #requests td.state { min-width:120px; font-size:14px; }
 #requests tr.free td:first-child { box-shadow:inset 4px 0 0 #f0a000; }
-#requests tr.drv td { background:color-mix(in srgb, var(--drv) 13%, #fff); border-bottom-color:color-mix(in srgb, var(--drv) 30%, #fff); }
-#requests tr.drv:hover td { background:color-mix(in srgb, var(--drv) 20%, #fff); }
+#requests tr.drv td { background:color-mix(in srgb, var(--drv) 13%, var(--paper)); border-bottom-color:color-mix(in srgb, var(--drv) 30%, var(--paper)); }
+#requests tr.drv:hover td { background:color-mix(in srgb, var(--drv) 20%, var(--paper)); }
 #requests tr.drv td:first-child { box-shadow:inset 6px 0 0 var(--drv); }
 #requests tr.drv select { border-color:var(--drv); border-width:2px; font-weight:600; }
 .drv-legend { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 12px; }
 .drv-legend button { display:inline-flex; align-items:center; gap:7px; background:var(--paper); border:1px solid var(--line); border-radius:20px; padding:4px 12px 4px 6px; font-size:14px; font-weight:400; min-height:34px; }
 .drv-legend button:hover { border-color:var(--drv, var(--ink)); }
-.drv-legend button[aria-pressed="true"] { background:color-mix(in srgb, var(--drv) 16%, #fff); border:2px solid var(--drv); box-shadow:0 1px 4px rgba(21,32,43,.15); }
+.drv-legend button[aria-pressed="true"] { background:color-mix(in srgb, var(--drv) 16%, var(--paper)); border:2px solid var(--drv); box-shadow:0 1px 4px rgba(21,32,43,.15); }
 .drv-legend #drv-all { padding:4px 12px; font-weight:600; }
-.drv-picked { margin:-2px 0 12px; padding:9px 14px; border-left:6px solid var(--drv); background:color-mix(in srgb, var(--drv) 10%, #fff); border-radius:8px; }
+.drv-picked { margin:-2px 0 12px; padding:9px 14px; border-left:6px solid var(--drv); background:color-mix(in srgb, var(--drv) 10%, var(--paper)); border-radius:8px; }
 .drv-legend i, .swatch { width:16px; height:16px; border-radius:50%; background:var(--drv); display:inline-block; flex:none; }
 .seal { font-size:13px; color:var(--ink); }
 .base-tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:14px; margin-bottom:16px; }
@@ -1247,6 +1247,12 @@ async function renderNotices() {
         el('tbody', null, data.failed_orders.map((o) => el('tr', null, el('td', null, o.day.split('-').reverse().join('.')), el('td', null, el('b', null, o.client)), el('td', null, o.driver),
           el('td', null, el('span', { class: 'badge b-bad' }, o.reason)),
           el('td', null, el('button', { onclick: act(`/api/logist/orders/${o.id}/seen`) }, 'Разобрано')))))))) : null,
+    (data.passed_orders || []).length ? sect('passed-orders', 'swap', 'Водитель передал заказ другому', el('small', null, 'Заказ уже у нового водителя; в заявках amoCRM водитель сменился сам'),
+      el('div', { class: 'scroll' }, el('table', null,
+        el('thead', null, el('tr', null, ['Когда', 'Клиент', 'Кто передал', 'Кому', 'Комментарий', ''].map((t) => el('th', null, t)))),
+        el('tbody', null, data.passed_orders.map((p) => el('tr', { 'data-pass': p.id }, el('td', null, when(p.at)), el('td', null, el('b', null, p.client), el('small', { style: 'display:block' }, fmt(p.liters) + ' л на ' + p.day.split('-').reverse().join('.'))),
+          el('td', null, p.from_name), el('td', null, el('b', null, p.to_name)), el('td', null, p.comment || '—'),
+          el('td', null, el('button', { onclick: act(`/api/logist/passes/${p.id}/seen`) }, 'Понятно')))))))) : null,
     (data.fleet_alerts || []).length ? sect('fleet-alerts', 'truck', 'Газовозы: нужно внимание', el('small', null, 'Проверяется каждые 5 минут; когда всё в норме — тревога снимается сама'),
       el('div', { class: 'scroll' }, el('table', null,
         el('thead', null, el('tr', null, ['С какого времени', 'Газовоз', 'Что случилось', ''].map((t) => el('th', null, t)))),
@@ -2056,7 +2062,8 @@ async function renderWeighings() {
         el('td', { class: 'num gas-cell' }, w.gas ? el('div', { class: 'gas-box' },
           el('div', null, el('small', null, 'чистый вес'), el('b', null, fmt(w.gas.kg) + ' кг')),
           el('div', null, el('small', null, 'объём'), el('b', null, fmt(w.gas.l) + ' л')),
-          el('small', { class: w.gas.fuel_counted ? 'muted' : 'bad' }, w.gas.fuel_counted ? 'топливо вычтено' : 'топливо не учтено')) : el('small', null, w.kind === 'tare' ? 'это тара машины' : 'нет тары')),
+          el('small', { class: w.gas.fuel_counted ? 'muted' : 'bad' }, w.gas.fuel_counted ? 'топливо вычтено' : 'топливо не учтено')) : el('small', { class: 'no-tare', title: 'Газ по весам = вес − пустой вес (тара) машины и прицепа. Впишите тару в программе весов: «Справочник ТС» → «Тара пустой, кг»' },
+            w.kind === 'tare' ? 'это тара машины' : w.no_tare && w.no_tare.length ? ['нет тары: ', el('b', null, w.no_tare.join(', ')), el('br'), 'впишите тару в «Справочнике ТС»'] : 'нет тары')),
         el('td', { class: 'lpg-cell' }, w.lpg_pct !== null && w.lpg_pct !== undefined ? [el('b', { class: 'lpg-pct' }, fmt(w.lpg_pct) + ' %'), el('br')] : null, w.lpg.length ? w.lpg.map((x, i) => [i ? el('br') : null, (x.src === 'прицеп' ? 'Бочка: ' : '') + x.name + ': ', el('b', null, sensorValue(x))]) : el('small', null, '—')),
         el('td', null, w.photos.length ? el('button', { class: 'ph-btn', onclick: () => showPhotos(w) }, navIcon('image', 'bi'), 'Смотреть (' + w.photos.length + ')') : el('span', { class: 'bad' }, 'нет фото')))))))
       : el('div', { class: 'card' }, el('div', { class: 'empty-state' }, emptyTruck(), el('h3', null, 'Взвешиваний нет'), el('p', null, 'За эти дни машины на весы не заезжали. Выберите другие даты.'))));

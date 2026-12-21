@@ -144,7 +144,7 @@ const me = () => data.me || { plates: [], trailers: [], kinds: {}, tanks: {}, cl
 // Мост в Android: системные уведомления и адрес устройства для уведомлений через Google
 const native = window.Android || null;
 function activeOrders() {
-  const closed = new Set(data.queue.filter((op) => op.order_id && (op.type === 'unload' || op.type === 'order_fail')).map((op) => op.order_id));
+  const closed = new Set(data.queue.filter((op) => op.order_id && (op.type === 'unload' || op.type === 'order_fail' || op.type === 'order_pass')).map((op) => op.order_id));
   return (me().orders || []).filter((o) => !closed.has(o.id));
 }
 function announceOrders() {
@@ -240,7 +240,7 @@ async function sync(quiet) {
         } else if (op && op.type === 'delete' && data.me) {
           data.me.unloads = data.me.unloads.filter((u) => u.id !== op.unload_id);
         }
-        if (result.ok && op && op.order_id && data.me && (op.type === 'unload' || op.type === 'order_fail')) {
+        if (result.ok && op && op.order_id && data.me && (op.type === 'unload' || op.type === 'order_fail' || op.type === 'order_pass')) {
           data.me.orders = (data.me.orders || []).filter((o) => o.id !== op.order_id);
         }
       }
@@ -565,13 +565,16 @@ function orderCard(o, i, today) {
     o.address ? el('div', { class: 'addr' }, o.address) : null,
     (o.day !== today || orderNote(o)) ? el('div', { class: 'meta' }, (o.day !== today ? 'На ' + o.day.split('-').reverse().join('.') + '. ' : '') + orderNote(o)) : null,
     o.phone ? el('div', { class: 'phone-text' }, o.phone) : null,
+    o.pass_from ? el('div', { class: 'passed' }, 'Передал ' + o.pass_from + (o.pass_note ? ': ' + o.pass_note : '')) : null,
     o.private ? el('div', { class: 'pay' }, 'Частное лицо: возьмите оплату') : null,
     (phonesOf(o).length || canRoute(o)) ? el('div', { class: 'acts go' },
       phonesOf(o).length ? el('button', { class: 'call', onclick: () => callClient(o) }, icon('phone'), 'Позвонить') : null,
       canRoute(o) ? el('button', { class: 'nav', onclick: () => chooseNavigator([o]) }, icon('route'), 'Маршрут') : null) : null,
     first && stageBtn ? el('div', { class: 'acts one' }, stageBtn) : null,
     el('div', { class: 'acts' },
-      el('button', { class: 'quiet fail', onclick: () => failOrder(o) }, 'Не получилось'),
+      el('button', { class: 'quiet fail', onclick: () => sheet(o.client + ': что случилось?', [
+        ['pick-pass', 'Передать другому водителю', () => passOrder(o)],
+        ['pick-fail', 'Не получилось слить газ', () => failOrder(o)]]) }, 'Не могу'),
       el('button', { class: 'main order-done', onclick: () => { if (vehicleReady()) { orderForUnload = o; screen = 'unload'; render(); } } }, icon('check'), 'Слил газ')));
 }
 function orderList() {
@@ -644,6 +647,29 @@ function openNavigator(list, app) {
     return;
   }
   window.open(`https://yandex.ru/maps/?rtext=${from}~${points}&rtt=auto`, '_blank');
+}
+// передать заказ другому водителю: кому и почему; заказ уходит ему в приложение, логист видит в уведомлениях
+function passOrder(o) {
+  const list = me().colleagues || [];
+  if (!list.length) { toast('Нет других водителей с приложением'); return; }
+  const who = el('select', { id: 'pass-driver' }, el('option', { value: '' }, 'Выберите водителя'), list.map((d) => el('option', { value: d.id }, d.name)));
+  const note = el('textarea', { id: 'pass-comment', rows: 3, maxlength: 300, placeholder: 'Например: сломалась машина, не успеваю, ему по пути' });
+  const error = el('div', { class: 'error', role: 'alert' });
+  who.addEventListener('change', () => { error.textContent = ''; });
+  const close = () => overlay.replaceChildren();
+  overlay.replaceChildren(el('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' }, el('div', null,
+    el('p', null, el('b', null, 'Передать заказ: ' + o.client), el('br'), fmt(o.liters) + ' л'),
+    el('label', { for: 'pass-driver' }, 'Кому'), who,
+    el('label', { for: 'pass-comment' }, 'Комментарий'), note, error,
+    el('div', { class: 'twin' },
+      el('button', { class: 'quiet', onclick: close }, 'Отмена'),
+      el('button', { class: 'main', id: 'pass-send', onclick: () => {
+        const to = list.find((d) => String(d.id) === who.value);
+        if (!to) { error.textContent = 'Выберите, кому передать заказ.'; return; }
+        enqueue({ type: 'order_pass', id: uuid(), order_id: o.id, to_driver_id: to.id, to_name: to.name, comment: note.value.trim(),
+          at: new Date().toISOString(), label: o.client });
+        close(); toast('Заказ передан: ' + to.name); render(); sync();
+      } }, 'Передать')))));
 }
 function failOrder(o) {
   const reason = el('input', { id: 'fail-reason', maxlength: 200 });
@@ -892,6 +918,7 @@ function describeOp(op) {
   if (!op) return 'Запись';
   if (op.type === 'unload') return `Выгрузка ${op.client_label}, ${fmt(op.liters)} л`;
   if (op.type === 'order_fail') return `Отказ от заказа ${op.label}`;
+  if (op.type === 'order_pass') return `Передача заказа ${op.label} водителю ${op.to_name}`;
   if (op.type === 'order_status') return `${op.stage === 'go' ? 'Еду к клиенту' : 'На месте'}: ${op.label}`;
   if (op.type === 'refuel') return `Дозаправка газом ${op.station_label}, ${op.tonnes ? fmt(op.tonnes) + ' т' : fmt(op.liters) + ' л'}`;
   if (op.type === 'fuel') return `Заправка топливом ${op.plate}, ${fmt(op.liters)} л`;
@@ -1223,10 +1250,52 @@ function shiftCard(day) {
       el('div', { class: unsent ? 'bad' : '' }, el('b', null, String(unsent)), el('span', null, unsent ? 'не отправлено — нужна связь' : 'всё отправлено'))));
 }
 
+// ----- обновление приложения: сервер знает последнюю версию, приложение предлагает «Обновить» -----
+let updateAsked = 0;
+function myBuild() {
+  try { if (native && native.appBuild) return Number(native.appBuild()) || 0; } catch (e) { /* нет моста */ }
+  return Number(window.AVTOVES_BUILD) || 0;
+}
+async function checkUpdate(force) {
+  const server = (session && session.server) || window.AVTOVES_SERVER && ((/^https?:/.test(window.AVTOVES_SERVER) ? '' : 'https://') + window.AVTOVES_SERVER);
+  if (!server || !native || !native.installUpdate) return;
+  try { if (native.fromPlay && native.fromPlay()) return; } catch (e) { /* нет моста */ }
+  if (!force && Date.now() - updateAsked < 6 * 3600 * 1000) return;     // «Позже» — снова спросим через 6 часов
+  let r;
+  try { r = await api('/api/app/update', { server, timeout: 10000 }); } catch (e) { return; }
+  const mine = myBuild();
+  if (!r.build || !mine || r.build <= mine || overlay.childElementCount) return;
+  updateAsked = Date.now();
+  const close = () => overlay.replaceChildren();
+  overlay.replaceChildren(el('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' }, el('div', { id: 'update-box' },
+    el('p', null, el('b', null, 'Доступна новая версия АвтоВес' + (r.version ? ' ' + r.version : ''))),
+    el('p', { class: 'hint' }, 'Обновление ставится поверх: вход, машина и неотправленные записи сохранятся.' + (r.size ? ' Размер ' + (Math.round(r.size / 104857.6) / 10) + ' МБ.' : '')),
+    el('p', { class: 'hint', id: 'update-state' }),
+    el('div', { class: 'twin' },
+      el('button', { class: 'quiet', id: 'update-later', onclick: close }, 'Позже'),
+      el('button', { class: 'main', id: 'update-now', onclick: (e) => {
+        e.target.disabled = true;
+        document.getElementById('update-state').textContent = 'Скачиваем…';
+        native.installUpdate(server + r.url);
+      } }, 'Обновить')))));
+}
+window.avtovesUpdateState = function (state) {
+  const box = document.getElementById('update-state');
+  const text = { downloading: 'Скачиваем… ход загрузки виден в шторке уведомлений.',
+    install: 'Нажмите «Установить». Если Android попросит — разрешите установку из АвтоВес.',
+    error: 'Не получилось скачать. Проверьте интернет и нажмите «Обновить» ещё раз.' }[state];
+  if (box && text) box.textContent = text;
+  const btn = document.getElementById('update-now');
+  if (btn && state !== 'downloading') btn.disabled = false;
+};
+
 // ----- запуск -----
 if (session) data = load(dataKey(), emptyData());
 render();
 if (session) { sync(); askPush(); }
+setTimeout(() => checkUpdate(true), 1500);
+setInterval(() => checkUpdate(false), 30 * 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(false); });
 window.addEventListener('online', () => sync());
 document.addEventListener('visibilitychange', () => { if (!document.hidden && session && (session.staff || screen === 'main' || screen === 'day')) sync(); });
 setInterval(() => { if (session && (session.staff || screen === 'main' || screen === 'day') && !overlay.childElementCount) sync(true); }, 60000);

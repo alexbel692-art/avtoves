@@ -4,7 +4,7 @@ import base64
 import io
 from datetime import datetime, timedelta
 
-from test_v2 import APP_HTML, PASSWORD, SHOTS, call, driver_token, env  # noqa: F401
+from test_v2 import APP_HTML, PASSWORD, SHOTS, call, driver_token, env, weigh  # noqa: F401
 
 JPG = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0" + b"photo" * 40).decode()
 
@@ -418,3 +418,128 @@ def test_driver_issue_to_mechanic_with_check(env, tmp_path):
     assert errors == []
     hist = call(public, "/api/mech/issues?plate=%D0%A2100%D0%90%D0%9026", token=mtok)[1]
     assert len(hist) == 2 and all(h["done_at"] for h in hist)
+
+
+def test_driver_passes_order_to_another_driver(env):
+    """Водитель не может выполнить заказ — передаёт его другому водителю с комментарием; логист видит это."""
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    day = datetime.now().strftime("%Y-%m-%d")
+    oid = call(public, "/api/logist/orders", "POST", {"client_id": 1, "liters": 3000, "driver_id": 1, "day": day}, logist)[1]["id"]
+    petrov = driver_token(public, "petrov")
+    call(public, "/api/app/push-token", "POST", {"token": "phone-petrov"}, petrov)
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        errors = []
+        page = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, locale="ru-RU").new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("window.Android = { notify() {}, requestPush() {}, requestLocation() {} };")
+        page.goto(APP_HTML.as_uri())
+        page.fill("#server", public)
+        page.fill("#login", "ivanov")
+        page.fill("#password", PASSWORD)
+        page.click("#enter")
+        page.click("article.order button.fail")
+        page.click("#pick-pass")
+        page.click("#pass-send")
+        expect(page.locator(".dialog .error")).to_contain_text("Выберите")
+        page.select_option("#pass-driver", label="Петров Пётр")
+        page.fill("#pass-comment", "Сломался компрессор, Петрову по пути")
+        page.screenshot(path=SHOTS / "app-pass-order.png")
+        page.click("#pass-send")
+        expect(page.locator(".toast")).to_contain_text("Заказ передан: Петров Пётр")
+        expect(page.locator("article.order")).to_have_count(0)
+        for _ in range(50):
+            row = ctx.db.q("SELECT driver_id FROM orders WHERE id=?", (oid,))[0]
+            if row["driver_id"] == 2:
+                break
+            page.wait_for_timeout(100)
+        row = ctx.db.q("SELECT driver_id, pass_from, pass_note FROM orders WHERE id=?", (oid,))[0]
+        assert row == {"driver_id": 2, "pass_from": "Иванов Сергей", "pass_note": "Сломался компрессор, Петрову по пути"}
+        assert ctx.pusher.sent[-1][0] == ("phone-petrov",) and ctx.pusher.sent[-1][1] == "Заказ от Иванов Сергей"
+        # у Петрова заказ с пометкой, кто передал
+        me = call(public, "/api/app/me", token=petrov)[1]
+        assert [o["pass_from"] for o in me["orders"]] == ["Иванов Сергей"]
+        # повторная отправка той же передачи ничего не ломает, чужой заказ передать нельзя
+        again = call(public, "/api/app/sync", "POST", {"ops": [{"op_id": "z1", "type": "order_pass", "id": "zz", "order_id": oid,
+                                                                "to_driver_id": 1, "at": datetime.now().astimezone().isoformat()}]},
+                     driver_token(public))[1]["results"][0]
+        assert not again["ok"] and "не ваш" in again["error"]
+        # логист: уведомление о передаче
+        desk = browser.new_page(viewport={"width": 1366, "height": 900})
+        desk.on("pageerror", lambda e: errors.append(str(e)))
+        desk.goto(public + "/logist")
+        desk.fill("#l-login", "olga")
+        desk.fill("#l-pass", "parol-logista")
+        desk.click("#l-enter")
+        desk.click("nav [data-tab=notices]")
+        expect(desk.locator("#passed-orders")).to_contain_text("Сломался компрессор")
+        expect(desk.locator("#passed-orders")).to_contain_text("Петров Пётр")
+        desk.screenshot(path=SHOTS / "notice-passed.png", full_page=True)
+        desk.click("#passed-orders button:has-text('Понятно')")
+        expect(desk.locator("#passed-orders")).to_have_count(0)
+        browser.close()
+    assert errors == []
+
+
+def test_weighing_without_tare_names_vehicle(env):
+    ctx, local, public, logist = env
+    token = driver_token(public)
+    day = datetime.now().strftime("%Y-%m-%d")
+    ctx.db.x("UPDATE vehicles SET tare=NULL WHERE plate IN ('Т100АА26', 'АВ123477')")
+    weigh(ctx, public, token, "arrival", 18880, datetime.now())
+    [w] = call(public, f"/api/logist/weighings?from={day}&to={day}", token=logist)[1]
+    assert w["gas"] is None and w["no_tare"] == ["Т100АА26", "АВ123477"]
+
+
+def test_app_update_prompt(env, tmp_path):
+    """Сервер берёт новую сборку из выпуска GitHub, приложение предлагает «Обновить» и отдаёт ссылку телефону."""
+    import json as _json
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    upd = ctx.updates
+    assert call(public, "/api/app/update")[1] == {"build": 0}
+    apk = b"PK\x03\x04" + b"x" * 200_000
+    files = {"https://api.github.com/repos/o/r/releases/latest": _json.dumps({"assets": [
+                 {"name": "AvtoVes.apk", "browser_download_url": "https://dl/apk"},
+                 {"name": "version.json", "browser_download_url": "https://dl/ver"}]}).encode(),
+             "https://dl/ver": b'{"build": 120, "version": "2.6"}', "https://dl/apk": apk}
+    upd.repo = "o/r"
+    upd._get = lambda url, timeout=30: files[url]
+    upd.refresh()
+    upd.checked = 10 ** 12                                     # фоновая проверка в тесте не нужна
+    info = call(public, "/api/app/update")[1]
+    assert info == {"build": 120, "version": "2.6", "size": len(apk), "url": "/api/app/update.apk"}
+    code, raw = call(public, "/api/app/update.apk", raw=True)
+    assert code == 200 and raw == apk
+    files["https://dl/ver"] = b'{"build": 119, "version": "2.5"}'   # старее того, что есть, — не трогаем
+    assert upd.refresh()["build"] == 120
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        errors = []
+        for build, expect_box in ((116, True), (120, False)):
+            page = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, locale="ru-RU").new_page()
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.add_init_script("window.Android = { notify() {}, requestPush() {}, requestLocation() {}, fromPlay() { return false; },"
+                                 f" appBuild() {{ return {build}; }}, installUpdate(u) {{ window.__upd = u; }} }};")
+            page.goto(APP_HTML.as_uri())
+            page.fill("#server", public)
+            page.fill("#login", "ivanov")
+            page.fill("#password", PASSWORD)
+            page.click("#enter")
+            expect(page.locator("#change-vehicle")).to_be_visible()
+            page.reload()
+            if expect_box:
+                expect(page.locator("#update-box")).to_contain_text("Доступна новая версия АвтоВес 2.6")
+                page.screenshot(path=SHOTS / "app-update.png")
+                page.click("#update-now")
+                assert page.evaluate("window.__upd") == public + "/api/app/update.apk"
+                page.evaluate("avtovesUpdateState('install')")
+                expect(page.locator("#update-state")).to_contain_text("Установить")
+            else:
+                page.wait_for_timeout(2500)
+                expect(page.locator("#update-box")).to_have_count(0)
+            page.context.close()
+        browser.close()
+    assert errors == []

@@ -3,7 +3,12 @@ package ru.avtoves.driver;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.IntentFilter;
+import android.os.Environment;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -159,6 +164,123 @@ public class MainActivity extends Activity {
         public void requestPush() {
             runOnUiThread(MainActivity.this::setUpPush);
         }
+
+        /** Номер сборки этого APK: страница сравнивает его с последней версией на сервере. */
+        @JavascriptInterface
+        public long appBuild() {
+            try {
+                android.content.pm.PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                return Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+            } catch (Exception e) {
+                return 0;
+            }
+        }
+
+        /** Установлено из Google Play — там обновляет сам Play, своё «Обновить» не показываем. */
+        @JavascriptInterface
+        public boolean fromPlay() {
+            try {
+                String who = Build.VERSION.SDK_INT >= 30
+                        ? getPackageManager().getInstallSourceInfo(getPackageName()).getInstallingPackageName()
+                        : getPackageManager().getInstallerPackageName(getPackageName());
+                return "com.android.vending".equals(who);
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        /** «Обновить»: скачать новый APK с сервера АвтоВес и открыть установку поверх старой версии (данные сохраняются). */
+        @JavascriptInterface
+        public void installUpdate(String url) {
+            if (url == null || !(url.startsWith("https://") || url.startsWith("http://")) || !url.endsWith("/api/app/update.apk")) {
+                return;
+            }
+            runOnUiThread(() -> downloadUpdate(url));
+        }
+    }
+
+    private long updateId = -1;
+    private BroadcastReceiver updateReceiver;
+
+    private void updateState(String state) {
+        if (webView != null) {
+            webView.evaluateJavascript("window.avtovesUpdateState && window.avtovesUpdateState(" + JSONObject.quote(state) + ")", null);
+        }
+    }
+
+    private void downloadUpdate(String url) {
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            java.io.File old = new java.io.File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "AvtoVes-update.apk");
+            if (old.exists()) {
+                old.delete();
+            }
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url))
+                    .setTitle("АвтоВес — обновление")
+                    .setMimeType("application/vnd.android.package-archive")
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                    .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, "AvtoVes-update.apk");
+            if (updateReceiver == null) {
+                updateReceiver = new BroadcastReceiver() {
+                    @Override
+                    public void onReceive(Context context, Intent intent) {
+                        long id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1);
+                        if (id == updateId) {
+                            installDownloaded(id);
+                        }
+                    }
+                };
+                IntentFilter filter = new IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE);
+                if (Build.VERSION.SDK_INT >= 33) {
+                    registerReceiver(updateReceiver, filter, Context.RECEIVER_EXPORTED);
+                } else {
+                    registerReceiver(updateReceiver, filter);
+                }
+            }
+            updateId = dm.enqueue(req);
+            updateState("downloading");
+        } catch (Exception e) {
+            openInBrowser(url);
+        }
+    }
+
+    private void installDownloaded(long id) {
+        DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+        Uri uri = dm.getUriForDownloadedFile(id);
+        if (uri == null) {
+            updateState("error");
+            return;
+        }
+        Intent install = new Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            updateState("install");
+            startActivity(install);           // первый раз Android спросит «Разрешить установку из этого источника»
+        } catch (ActivityNotFoundException e) {
+            updateState("error");
+        }
+    }
+
+    private void openInBrowser(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (ActivityNotFoundException e) {
+            updateState("error");
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (updateReceiver != null) {
+            try {
+                unregisterReceiver(updateReceiver);
+            } catch (IllegalArgumentException ignored) {
+                // уже снят
+            }
+            updateReceiver = null;
+        }
+        super.onDestroy();
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
