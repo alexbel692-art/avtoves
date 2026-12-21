@@ -558,8 +558,15 @@ def test_cistern_sensor_named_fuel_is_not_diesel(tmp_path):
     stv.sensors = lambda dev_id: sensors
     pos = {"sensorsAttributes": {"Уровень топлива": 4891.2, "Процент СУГ": 25.36, "Масса продукта, т": 2.82}}
     part = stv.fuel_parts({"id": 7, "name": "Т427УР790"}, pos)[0]
-    assert part["use"] is False and "газ в цистерне" in part["why"] and "25.36 %" in part["why"]
+    assert part["use"] is False and "цистерна" in part["why"] and "25.36 %" in part["why"]
     assert stv.fuel_of({"id": 7, "name": "Т427УР790"}, pos)["liters"] is None
+    # настоящий ДУТ бака заведён в Ставтрэке без типа «топливо» — программа находит его сама
+    sensors.append({"id": 4, "name": "ДУТ бак тягача", "type": "arbitrary", "unit": "л"})
+    sensors.append({"id": 5, "name": "Расход топлива", "type": "arbitrary", "unit": "л/ч"})
+    pos["sensorsAttributes"].update({"ДУТ бак тягача": 385.0, "Расход топлива": 31.0})
+    assert stv.fuel_of({"id": 7, "name": "Т427УР790"}, pos)["liters"] == 385.0
+    sensors[:] = sensors[:3]
+    del pos["sensorsAttributes"]["ДУТ бак тягача"]
     # обычный бак 420 л — топливо
     pos["sensorsAttributes"]["Уровень топлива"] = 420.0
     assert stv.fuel_parts({"id": 7, "name": "Т427УР790"}, pos)[0]["use"] is True
@@ -571,5 +578,5 @@ def test_cistern_sensor_named_fuel_is_not_diesel(tmp_path):
     assert db.trip(a["trip"]["id"])["gas_in"] < 2000
     assert stv.repair_big_fuel() == 1
     assert db.trip(a["trip"]["id"])["gas_in"] == 5880.0
-    assert "газ в цистерне" in db.q("SELECT note FROM weigh_fuel")[0]["note"]
+    assert "нет ДУТ бака" in db.q("SELECT note FROM weigh_fuel")[0]["note"]
     assert stv.repair_big_fuel() == 0

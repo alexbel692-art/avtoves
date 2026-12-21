@@ -2057,8 +2057,8 @@ async function renderWeighings() {
         el('td', null, w.driver || (w.source === 'driver' ? '' : 'оператор')),
         el('td', { class: 'num w-kg' }, fmt(w.weight)),
         el('td', { class: 'num' }, w.fuel !== null && w.fuel !== undefined ? fmt(w.fuel)
-          : w.fuel_used !== null && w.fuel_used !== undefined ? [el('span', { title: 'ДУТ ближайшего взвешивания этой машины' }, '≈ ' + fmt(w.fuel_used)), el('small', { class: 'fuel-note' }, w.fuel_note || 'нет ДУТ', el('br'), 'взят ДУТ соседнего взвешивания')]
-          : el('small', { title: w.fuel_note || null }, w.fuel_note || '—')),
+          : w.fuel_used !== null && w.fuel_used !== undefined ? [el('span', { title: 'ДУТ ближайшего взвешивания этой машины' }, '≈ ' + fmt(w.fuel_used)), el('small', { class: 'fuel-note' }, /цистерн/.test(w.fuel_note || '') ? 'нет ДУТ бака' : w.fuel_note || 'нет ДУТ', el('br'), 'взят ДУТ соседнего взвешивания')]
+          : el('small', { title: w.fuel_note || null }, /цистерн/.test(w.fuel_note || '') ? 'нет ДУТ бака' : w.fuel_note || '—')),
         el('td', { class: 'num gas-cell' }, w.gas ? el('div', { class: 'gas-box' },
           el('div', null, el('small', null, 'чистый вес'), el('b', null, fmt(w.gas.kg) + ' кг')),
           el('div', null, el('small', null, 'объём'), el('b', null, fmt(w.gas.l) + ' л')),

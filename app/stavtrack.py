@@ -339,13 +339,13 @@ class Stavtrack:
             nm, unit = str(s_.get("name") or ""), str(s_.get("unit") or "")
             if num is not None and ("%" in unit or "процент" in nm.lower()) and 0 < num <= 100:
                 pct = num                      # заполнение цистерны, %: чтобы объяснить, что «ДУТ» — это газ
-            if s_.get("type") == "fuel":
+            if s_.get("type") == "fuel" or self._tank_like(s_, names):
                 continue
             if num is not None and abs(num) > 1:
                 others.append((nm, num))
         out = []
         for s_ in sensors:
-            if s_.get("type") != "fuel":
+            if s_.get("type") != "fuel" and not self._tank_like(s_, names):
                 continue
             name = str(s_.get("name") or s_.get("param") or "ДУТ")
             _, v = self._value(values, s_)
@@ -354,19 +354,34 @@ class Stavtrack:
             twin = next((n for n, ov in others if num is not None and abs(num) > 1 and abs(num - ov) <= max(0.5, abs(ov) * 0.002)), None)
             if names:
                 use, why = name.lower() in names, "" if name.lower() in names else "не в списке датчиков топлива"
-            elif s_["id"] not in allowed:
+            elif s_.get("type") == "fuel" and s_["id"] not in allowed:
                 use, why = False, "датчик цистерны (по названию)"
             elif twin:
                 use, why = False, f"повторяет «{twin}» — это цистерна"
             elif num is not None and num > too_big:
                 # датчик назван «топливо», но в баках тягача столько не бывает: это литры СУГ в цистерне
                 use = False
-                why = f"{num:g} л — больше {too_big:g} л, это газ в цистерне" + (
+                why = f"{num:g} л — больше, чем помещается в баки ({too_big:g} л): это цистерна" + (
                     f" ({pct:g} % от ≈{num / pct * 100:,.0f} л)".replace(",", " ") if pct else "")
             else:
                 use, why = True, ""
             out.append({"name": name, "value": num, "use": use, "why": why, "twin": twin})
         return out
+
+    @staticmethod
+    def _tank_like(sensor: dict, names: list[str]) -> bool:
+        """Датчик бака без типа «топливо» в Ставтрэке (например, «Уровень топлива в баке» с типом «произвольный»)."""
+        name = str(sensor.get("name") or "").lower()
+        if names:
+            return name in names
+        if sensor.get("type") in ("ignition", "voltage", "odometer", "driver_assignment", "engine_hours"):
+            return False
+        unit = str(sensor.get("unit") or "").lower()
+        if "%" in unit or "м3" in unit.replace("³", "3") or "/" in unit:
+            return False
+        if any(w in name for w in ("расход", "заправ", "слив", "температ", "давлен", "сут", "час")):
+            return False
+        return "топл" in name or "дут" in name or "бак" in name
 
     def fuel_of(self, dev: dict, pos: dict | None) -> dict:
         s = self.settings()
@@ -408,7 +423,7 @@ class Stavtrack:
         rows = self.db.q("SELECT w.weighing_id, w.liters, w.note, g.trip_id FROM weigh_fuel w "
                          "LEFT JOIN weighings g ON g.id=w.weighing_id WHERE w.liters>?", (top,))
         for r in rows:
-            note = (r["note"] + "; " if r["note"] else "") + f"{r['liters']:g} л — это газ в цистерне, не топливо"
+            note = (r["note"] + "; " if r["note"] else "") + f"нет ДУТ бака (датчик {r['liters']:g} л — цистерна)"
             self.db.x("UPDATE weigh_fuel SET liters=NULL, note=? WHERE weighing_id=?", (note, r["weighing_id"]))
         # рейсы с таким показанием — и в самом рейсе, и в таре (тару взвешивали с «ДУТ» цистерны)
         trips = {r["trip_id"] for r in rows if r["trip_id"]} | {t["id"] for t in self.db.q(
