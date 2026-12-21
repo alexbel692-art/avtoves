@@ -2836,10 +2836,24 @@ async function renderRefuels() {
     { name: 'address', label: 'Адрес', value: st ? st.address : '', maxlength: 300 },
   ].concat(st ? [{ name: 'active', label: 'Показывать водителям', value: st.active ? '1' : '0', options: [{ value: '1', label: 'Да' }, { value: '0', label: 'Нет' }] }] : []),
   st ? 'Сохранить' : 'Добавить', (v) => api('/api/logist/stations', 'POST', { id: st ? st.id : undefined, name: v.name, address: v.address, active: st ? v.active === '1' : true }));
+  // водитель забыл записать дозаправку — логист вносит её задним числом
+  const addRefuel = async () => {
+    const refs = await api('/api/logist/refs');
+    form('Дозаправка за водителя', [
+      { name: 'driver_id', label: 'Водитель', value: '', options: [{ value: '', label: 'Выберите' }].concat(refs.drivers.map((d) => ({ value: d.id, label: d.name }))) },
+      { name: 'plate', label: 'Машина', value: '', options: [{ value: '', label: 'Выберите' }].concat(refs.vehicles.filter((v) => v.kind !== 'trailer').map((v) => ({ value: v.plate, label: v.plate }))) },
+      { name: 'amount', label: 'Сколько газа долили', inputmode: 'decimal' },
+      { name: 'unit', label: 'Единицы', value: 't', options: [{ value: 't', label: 'тонны' }, { value: 'l', label: 'литры' }] },
+      { name: 'ts', label: 'Когда', type: 'datetime-local', value: today + 'T' + new Date().toTimeString().slice(0, 5) },
+      { name: 'station_id', label: 'Точка заправки', value: '', options: [{ value: '', label: 'Не знаю / другая' }].concat(stations.filter((s) => s.active).map((s) => ({ value: s.id, label: s.name }))) },
+      { name: 'comment', label: 'Комментарий', maxlength: 160 },
+    ], 'Добавить', (v) => api('/api/logist/refuels', 'POST', { ...v, driver_id: Number(v.driver_id) || null, station_id: Number(v.station_id) || null }));
+  };
   return el('div', null,
     el('div', { class: 'controls page-ctl' },
       datePill('С даты', refuelFilter.from, set('from')), datePill('По дату', refuelFilter.to, set('to')),
-      el('button', { class: 'primary', id: 'add-station', onclick: () => editStation(null) }, navIcon('plusc', 'bi'), 'Добавить точку заправки')),
+      el('button', { class: 'primary', id: 'add-refuel', onclick: addRefuel }, navIcon('plusc', 'bi'), 'Добавить дозаправку'),
+      el('button', { id: 'add-station', onclick: () => editStation(null) }, navIcon('plusc', 'bi'), 'Добавить точку заправки')),
     infoCard('Водитель отмечает в приложении, сколько газа долил в цистерну в пути, и фотографирует накладную. Долитый газ учитывается в остатке цистерны и в сверке с весами: отвезено = при выезде + долито − при возврате.'),
     el('div', { class: 'card rf-kpi' },
       el('div', null, navIcon('refuels', 'ki'), el('div', null, el('div', { class: 'v' }, el('b', { id: 'rf-total' }, fmt(r.total)), el('small', null, ' л')), el('div', { class: 'k' }, 'газа долито'))),

@@ -580,3 +580,71 @@ def test_cistern_sensor_named_fuel_is_not_diesel(tmp_path):
     assert db.trip(a["trip"]["id"])["gas_in"] == 5880.0
     assert "нет ДУТ бака" in db.q("SELECT note FROM weigh_fuel")[0]["note"]
     assert stv.repair_big_fuel() == 0
+
+
+def test_forgotten_refuel_added_later(env, tmp_path):
+    """Водитель забыл записать дозаправку: логист вносит её в кабинете задним числом, водитель — с выбором времени."""
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    yesterday = (datetime.now() - timedelta(days=1)).replace(hour=14, minute=30, second=0, microsecond=0)
+    assert "Выберите водителя" in call(public, "/api/logist/refuels", "POST", {"amount": "3,3"}, logist)[1]["error"]
+    code, res = call(public, "/api/logist/refuels", "POST", {"driver_id": 1, "plate": "Т100АА26", "amount": "3,3", "unit": "t",
+                                                              "ts": yesterday.strftime("%Y-%m-%dT%H:%M"), "comment": "забыл в приложении"}, logist)
+    assert code == 200, res
+    r = ctx.db.q("SELECT * FROM refuels WHERE id=?", (res["id"],))[0]
+    assert (r["driver"], r["plate"], r["tonnes"], r["liters"], r["ts"][:16]) == \
+        ("Иванов Сергей", "Т100АА26", 3.3, 6111.1, yesterday.strftime("%Y-%m-%dT%H:%M"))
+    assert r["comment"] == "внёс логист olga: забыл в приложении"
+    assert call(public, "/api/logist/refuels", "POST", {"driver_id": 1, "amount": "1", "ts": "x"}, driver_token(public, "petrov"))[0] == 401
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        errors = []
+        desk = browser.new_page(viewport={"width": 1366, "height": 900})
+        desk.on("pageerror", lambda e: errors.append(str(e)))
+        desk.goto(public + "/logist")
+        desk.fill("#l-login", "olga")
+        desk.fill("#l-pass", "parol-logista")
+        desk.click("#l-enter")
+        desk.click("nav [data-tab=refuels]")
+        desk.click("#add-refuel")
+        desk.select_option("dialog select[name=driver_id]", label="Петров Пётр")
+        desk.select_option("dialog select[name=plate]", label="Т100АА26")
+        desk.fill("dialog input[name=amount]", "2200")
+        desk.select_option("dialog select[name=unit]", label="литры")
+        desk.screenshot(path=SHOTS / "refuel-add-logist.png")
+        desk.click("dialog button[type=submit]")
+        expect(desk.locator("#refuels")).to_contain_text("Петров Пётр")
+        expect(desk.locator("#refuels")).to_contain_text("внёс логист olga")
+        # водитель: дозаправка с выбором времени
+        page = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, locale="ru-RU").new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("window.Android = { notify() {}, requestPush() {}, requestLocation() {} };")
+        page.goto(APP_HTML.as_uri())
+        page.fill("#server", public)
+        page.fill("#login", "ivanov")
+        page.fill("#password", PASSWORD)
+        page.click("#enter")
+        page.click("#change-vehicle")
+        page.click("button.pick:has-text('Т100АА26')")
+        page.click("button.pick:has-text('АВ123477')")
+        if page.locator("#vehicle-done").count():
+            page.click("#vehicle-done")
+        page.click("#new-refuel")
+        page.click("#pick-gas")
+        expect(page.locator("#refuel-at")).to_be_visible()
+        earlier = datetime.now() - timedelta(hours=5)
+        page.fill("#refuel-at", earlier.strftime("%Y-%m-%dT%H:%M"))
+        page.fill("#refuel-tonnes", "1,1")
+        page.locator("#refuel-tonnes").dispatch_event("input")
+        page.set_input_files("#doc-photo-file", jpeg_file(page, tmp_path, "ТН-5", "tn5.jpg"))
+        page.screenshot(path=SHOTS / "app-refuel-when.png", full_page=True)
+        page.click("#save-refuel")
+        expect(page.locator(".toast")).to_contain_text("Дозаправка записана")
+        for _ in range(50):
+            rows = ctx.db.q("SELECT ts FROM refuels WHERE driver_id=1 AND tonnes=1.1")
+            if rows:
+                break
+            page.wait_for_timeout(100)
+        assert rows and rows[0]["ts"][:16] == earlier.strftime("%Y-%m-%dT%H:%M")
+        browser.close()
+    assert errors == []

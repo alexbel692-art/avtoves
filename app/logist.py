@@ -2735,7 +2735,23 @@ def build_routes(ctx, public: bool) -> list[Route]:
 
     @handler
     async def refuels_api(request: Request):
-        logist_of(request)
+        u = logist_of(request)
+        if request.method == "POST":
+            # водитель забыл записать дозаправку — логист вносит её за него задним числом
+            b = await body(request)
+            drv = db.q("SELECT * FROM drivers WHERE id=?", (b.get("driver_id"),))
+            if not drv:
+                raise Bad("Выберите водителя")
+            if not b.get("ts"):
+                raise Bad("Укажите, когда была дозаправка")
+            note = text(b.get("comment"), "Комментарий", 160, False)
+            rid = "l" + secrets.token_hex(8)
+            unit_t = b.get("unit", "t") == "t"
+            apply_refuel(drv[0], {"id": rid, "plate": b.get("plate"), "station_id": b.get("station_id") or None,
+                                  "at": b.get("ts"), "comment": "внёс логист " + u["login"] + (": " + note if note else ""),
+                                  **({"tonnes": b.get("amount")} if unit_t else {"liters": b.get("amount")})})
+            ctx.ctrl.event(f"Логист {u['login']}: дозаправка за водителя {drv[0]['name']}")
+            return JSONResponse({"ok": True, "id": rid})
         start, end = period(request)
         rows = refuel_rows(start, end)
         by_day: dict[str, dict] = {}
@@ -3763,7 +3779,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/today", today_api),
         Route("/api/logist/bases/moves", base_move_api, methods=["POST"]),
         Route("/api/logist/bases/moves/{mid:int}", base_move_delete, methods=["DELETE"]),
-        Route("/api/logist/refuels", refuels_api),
+        Route("/api/logist/refuels", refuels_api, methods=["GET", "POST"]),
         Route("/api/logist/refuels/{rid}", refuel_delete, methods=["DELETE"]),
         Route("/api/logist/amo/assign", amo_assign_api, methods=["POST"]),
         Route("/api/logist/amo/sync", amo_sync_api, methods=["POST"]),

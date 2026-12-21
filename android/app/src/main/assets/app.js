@@ -865,6 +865,10 @@ function renderRefuelForm() {
   const inL = el('div', { class: 'hint', id: 'refuel-liters-hint' });
   let docPhoto = '';
   const comment = el('input', { id: 'refuel-comment', maxlength: 200 });
+  // забыл записать сразу — можно указать, когда заправлялся (до 3 суток назад)
+  const localIso = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const when = el('input', { id: 'refuel-at', type: 'datetime-local', value: localIso(new Date()), max: localIso(new Date()),
+    min: localIso(new Date(Date.now() - 3 * 86400000)) });
   liters.addEventListener('input', () => {
     error.textContent = '';
     const t = Number(liters.value.replace(',', '.'));
@@ -879,7 +883,10 @@ function renderRefuelForm() {
       if (!Number.isFinite(value) || value <= 0) { error.textContent = 'Укажите, сколько тонн газа долили.'; return; }
       if (value > 100) { error.textContent = 'Слишком большое значение: не больше 100 т.'; return; }
       if (!docPhoto) { error.textContent = 'Сфотографируйте накладную.'; return; }
-      const now = new Date();
+      const picked = when.value ? new Date(when.value) : new Date();
+      if (isNaN(picked) || picked > new Date(Date.now() + 10 * 60000)) { error.textContent = 'Проверьте время заправки: оно не может быть позже, чем сейчас.'; return; }
+      if (picked < new Date(Date.now() - 3 * 86400000)) { error.textContent = 'Заправку старше 3 суток внесёт логист.'; return; }
+      const now = picked;
       enqueue({ type: 'refuel', id: uuid(), plate: data.plate, station_id: st ? st.id : null, station_label: st ? st.name : '',
         tonnes: Math.round(value * 1000) / 1000, liters: Math.round(value * 1000 / dens), at: now.toISOString(), comment: comment.value.trim(), doc_photo: docPhoto });
       screen = 'main';
@@ -894,6 +901,7 @@ function renderRefuelForm() {
   el('label', null, 'Накладная'),
   photoField((v) => { docPhoto = v; error.textContent = ''; }, { id: 'doc-photo', what: 'накладной', button: 'Сфотографировать накладную' }),
   stations.length ? [el('label', { for: 'station' }, 'Точка заправки'), station] : null,
+  el('label', { for: 'refuel-at' }, 'Когда заправились (если забыли записать сразу — поменяйте)'), when,
   el('label', { for: 'refuel-comment' }, 'Комментарий, если нужен'), comment,
   error);
   show(
