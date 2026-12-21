@@ -416,6 +416,13 @@ class DB:
             for t in self.q("SELECT id FROM trips WHERE (plate=? OR trailer=?) AND gas_tare IS NULL",
                             (v["plate"], v["plate"])):
                 self.recalc_gas(t["id"])
+        # тару исправили — газ по весам пересчитываем в рейсах за последние 14 дней (свежие взвешивания
+        # считались по ошибочной таре); более старая история не меняется
+        elif old and old.get("tare") != v["tare"]:
+            since = (datetime.now() - timedelta(days=14)).isoformat(timespec="seconds")
+            for t in self.q("SELECT id FROM trips WHERE (plate=? OR trailer=?) AND w1_ts>=?",
+                            (v["plate"], v["plate"], since)):
+                self.recalc_gas(t["id"], force=True)
 
     # ---------------------------------------------------------- водители
     def drivers(self) -> list[dict]:

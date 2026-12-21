@@ -648,3 +648,17 @@ def test_forgotten_refuel_added_later(env, tmp_path):
         assert rows and rows[0]["ts"][:16] == earlier.strftime("%Y-%m-%dT%H:%M")
         browser.close()
     assert errors == []
+
+
+def test_tare_fix_recalculates_recent_gas(tmp_path):
+    """Тару исправили в справочнике — газ по весам у свежих взвешиваний пересчитывается, старые не трогаются."""
+    from app.db import DB
+    db = DB(tmp_path / "t.db")
+    db.save_vehicle({"plate": "Т618СН797", "tare": 13000})
+    fresh = db.add_weighing("Т618СН797", None, 12460, None, False, "", 24, kind="arrival")
+    old = db.add_weighing("Т618СН797", None, 15000, None, False, "", 24, kind="arrival")
+    db.x("UPDATE trips SET w1_ts=? WHERE id=?", ((datetime.now() - timedelta(days=30)).isoformat(timespec="seconds"), old["trip"]["id"]))
+    assert db.trip(fresh["trip"]["id"])["gas_in"] == -540.0          # тара была вписана с ошибкой
+    db.save_vehicle({"plate": "Т618СН797", "tare": 10270})
+    assert db.trip(fresh["trip"]["id"])["gas_in"] == 2190.0
+    assert db.trip(old["trip"]["id"])["gas_in"] == 2000.0             # старый рейс — по прежней таре
