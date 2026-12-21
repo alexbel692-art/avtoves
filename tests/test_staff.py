@@ -145,7 +145,7 @@ def test_driver_base_load_fuel_and_day_report(env, tmp_path):
     ids = {b["name"]: b["id"] for b in call(public, "/api/logist/bases", token=logist)[1]["all"]}
     call(public, "/api/logist/bases", "POST", {"id": ids["Онуфриево"], "name": "Онуфриево", "scale": True}, logist)
     call(public, "/api/logist/bases/moves", "POST", {"kind": "count", "base_id": ids["Мотяково"], "amount": "20", "unit": "t",
-                                                      "ts": (datetime.now() - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")}, logist)
+                                                      "ts": (datetime.now() - timedelta(minutes=3)).strftime("%Y-%m-%dT%H:%M")}, logist)
     token = driver_token(public)
     now = datetime.now().astimezone()
     sync = lambda op: call(public, "/api/app/sync", "POST", {"ops": [{"op_id": "x" + op["id"], **op}]}, token)[1]["results"][0]  # noqa: E731
@@ -153,13 +153,13 @@ def test_driver_base_load_fuel_and_day_report(env, tmp_path):
     bad = sync({"type": "base_load", "id": "bl0", "plate": "Т100АА26", "base_id": ids["Онуфриево"], "tonnes": "1", "at": now.isoformat()})
     assert not bad["ok"] and "весы АвтоВес" in bad["error"]
     assert sync({"type": "base_load", "id": "bl1", "plate": "Т100АА26", "trailer": "АВ123477", "base_id": ids["Мотяково"],
-                 "tonnes": "5,4", "at": (now - timedelta(hours=2)).isoformat()})["ok"]
+                 "tonnes": "5,4", "at": (now - timedelta(minutes=2)).isoformat()})["ok"]
     assert sync({"type": "base_load", "id": "bl1", "plate": "Т100АА26", "base_id": ids["Мотяково"], "tonnes": "5,4",
                  "at": now.isoformat()})["ok"]                          # повторная отправка не задваивает
     assert bases_by_name(public, logist)["Мотяково"]["t"] == 14.6
     assert call(public, "/api/app/sync", "POST", {"ops": [{"op_id": "u1", "type": "unload", "id": "u1", "plate": "Т100АА26",
                                                            "trailer": "АВ123477", "liters": 4000, "client_id": 1,
-                                                           "at": (now - timedelta(hours=1)).isoformat()}]}, token)[1]["results"][0]["ok"]
+                                                           "at": (now - timedelta(minutes=1)).isoformat()}]}, token)[1]["results"][0]["ok"]
     # дозаправка в пути — в тоннах; топливо — с чеком
     assert sync({"type": "refuel", "id": "r1", "plate": "Т100АА26", "tonnes": "1,08", "at": now.isoformat()})["ok"]
     assert ctx.db.q("SELECT liters, tonnes FROM refuels WHERE id='r1'")[0] == {"liters": 2000.0, "tonnes": 1.08}
@@ -543,3 +543,33 @@ def test_app_update_prompt(env, tmp_path):
             page.context.close()
         browser.close()
     assert errors == []
+
+
+def test_cistern_sensor_named_fuel_is_not_diesel(tmp_path):
+    """В Ставтрэке датчик цистерны назван «топливо»: 4 891 л при 25,36 % СУГ — это газ, а не бак.
+    Такое показание не вычитается из веса, а старые взвешивания пересчитываются."""
+    from app.db import DB
+    from app.stavtrack import Stavtrack
+    db = DB(tmp_path / "f.db")
+    stv = Stavtrack(db)
+    sensors = [{"id": 1, "name": "Уровень топлива", "type": "fuel", "unit": "л"},
+               {"id": 2, "name": "Процент СУГ", "type": "fuel", "unit": "%"},
+               {"id": 3, "name": "Масса продукта, т", "type": "", "unit": "т"}]
+    stv.sensors = lambda dev_id: sensors
+    pos = {"sensorsAttributes": {"Уровень топлива": 4891.2, "Процент СУГ": 25.36, "Масса продукта, т": 2.82}}
+    part = stv.fuel_parts({"id": 7, "name": "Т427УР790"}, pos)[0]
+    assert part["use"] is False and "газ в цистерне" in part["why"] and "25.36 %" in part["why"]
+    assert stv.fuel_of({"id": 7, "name": "Т427УР790"}, pos)["liters"] is None
+    # обычный бак 420 л — топливо
+    pos["sensorsAttributes"]["Уровень топлива"] = 420.0
+    assert stv.fuel_parts({"id": 7, "name": "Т427УР790"}, pos)[0]["use"] is True
+    # старое взвешивание с «ДУТ» 4 891 л: газ был занижен на 4 891 × 0,84 кг
+    db.save_vehicle({"plate": "Т427УР790", "tare": 13000})
+    a = db.add_weighing("Т427УР790", None, 18880, None, False, "", 24, kind="arrival")
+    db.x("INSERT INTO weigh_fuel(weighing_id, plate, liters, note) VALUES(?,?,?,?)", (a["weighing_id"], "Т427УР790", 4891.2, ""))
+    db.recalc_gas(a["trip"]["id"], force=True)
+    assert db.trip(a["trip"]["id"])["gas_in"] < 2000
+    assert stv.repair_big_fuel() == 1
+    assert db.trip(a["trip"]["id"])["gas_in"] == 5880.0
+    assert "газ в цистерне" in db.q("SELECT note FROM weigh_fuel")[0]["note"]
+    assert stv.repair_big_fuel() == 0

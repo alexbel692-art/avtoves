@@ -27,7 +27,9 @@ DEFAULTS = {"enabled": False, "url": "https://wiafleet.online/api", "email": "",
             # по каким словам в названии датчика узнать показания СУГ в цистерне
             "lpg_words": "СУГ, ППМ, газ, жидк, продукт, уровень, плотн",
             # какие датчики считать топливом в баках (названия через запятую); пусто — программа выбирает сама
-            "fuel_names": ""}
+            "fuel_names": "",
+            # больше этого в баках тягача не бывает: такое «топливо» — литры газа в цистерне
+            "fuel_max_l": 1500}
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS st_links (plate TEXT PRIMARY KEY, device_id INTEGER NOT NULL);
@@ -328,13 +330,19 @@ class Stavtrack:
         allowed = {s_["id"] for s_ in self.fuel_sensors(dev["id"])}
         # числовые показания НЕ топливных датчиков: если «топливный» датчик повторяет одно из них — это цистерна
         others = []
+        pct = None
+        too_big = float(self.settings().get("fuel_max_l") or 1500)
         for s_ in sensors:
-            if s_.get("type") == "fuel":
-                continue
             _, v = self._value(values, s_)
             v = clean(v)
-            if isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) > 1:
-                others.append((str(s_.get("name") or ""), float(v)))
+            num = float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+            nm, unit = str(s_.get("name") or ""), str(s_.get("unit") or "")
+            if num is not None and ("%" in unit or "процент" in nm.lower()) and 0 < num <= 100:
+                pct = num                      # заполнение цистерны, %: чтобы объяснить, что «ДУТ» — это газ
+            if s_.get("type") == "fuel":
+                continue
+            if num is not None and abs(num) > 1:
+                others.append((nm, num))
         out = []
         for s_ in sensors:
             if s_.get("type") != "fuel":
@@ -350,6 +358,11 @@ class Stavtrack:
                 use, why = False, "датчик цистерны (по названию)"
             elif twin:
                 use, why = False, f"повторяет «{twin}» — это цистерна"
+            elif num is not None and num > too_big:
+                # датчик назван «топливо», но в баках тягача столько не бывает: это литры СУГ в цистерне
+                use = False
+                why = f"{num:g} л — больше {too_big:g} л, это газ в цистерне" + (
+                    f" ({pct:g} % от ≈{num / pct * 100:,.0f} л)".replace(",", " ") if pct else "")
             else:
                 use, why = True, ""
             out.append({"name": name, "value": num, "use": use, "why": why, "twin": twin})
@@ -388,8 +401,30 @@ class Stavtrack:
             out["note"] = "данные трекера устарели" if age is not None else "неизвестно время данных трекера"
         return out
 
+    def repair_big_fuel(self) -> int:
+        """Взвешивания, у которых «ДУТ» больше, чем помещается в баки (это были литры газа в цистерне):
+        топливо не считаем и пересчитываем газ по весам. Повторно не трогает — у таких liters уже NULL."""
+        top = float(self.settings().get("fuel_max_l") or 1500)
+        rows = self.db.q("SELECT w.weighing_id, w.liters, w.note, g.trip_id FROM weigh_fuel w "
+                         "LEFT JOIN weighings g ON g.id=w.weighing_id WHERE w.liters>?", (top,))
+        for r in rows:
+            note = (r["note"] + "; " if r["note"] else "") + f"{r['liters']:g} л — это газ в цистерне, не топливо"
+            self.db.x("UPDATE weigh_fuel SET liters=NULL, note=? WHERE weighing_id=?", (note, r["weighing_id"]))
+        # рейсы с таким показанием — и в самом рейсе, и в таре (тару взвешивали с «ДУТ» цистерны)
+        trips = {r["trip_id"] for r in rows if r["trip_id"]} | {t["id"] for t in self.db.q(
+            "SELECT id FROM trips WHERE fuel1_l>? OR fuel2_l>? OR tare_fuel_l>?", (top, top, top))}
+        for tid in trips:
+            self.db.recalc_gas(tid, force=True)
+        if rows:
+            log.info("ДУТ убран у %s взвешиваний: это был датчик цистерны", len(rows))
+        return len(rows)
+
     def repair_old_fuel_quietly(self):
         """Для фонового запуска: Ставтрэк недоступен или неверный пароль — просто попробуем в следующий раз."""
+        try:
+            self.repair_big_fuel()
+        except Exception:  # noqa: BLE001
+            log.exception("Не удалось убрать ДУТ цистерны у старых взвешиваний")
         try:
             self.db.fill_missing_fuel()          # взвешивания без связи со Ставтрэком — ДУТ соседнего взвешивания
         except Exception:  # noqa: BLE001
