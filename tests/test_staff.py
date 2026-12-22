@@ -710,3 +710,47 @@ def test_day_close_frees_vehicle(env):
     late = (datetime.now() - timedelta(minutes=5)).isoformat(timespec="seconds")
     res = call(public, "/api/app/sync", "POST", {"ops": [{"op_id": "x", "type": "day_close", "at": late}]}, driver_token(public))[1]
     assert res["results"][0]["ok"] and row()["as_plate"] == "Т100АА26"
+
+
+def test_raw_param_is_not_second_tank(tmp_path):
+    """«user_param4_4» с типом «топливо» — объём газа в цистерне: к ДУТ не прибавляется и не мешает ему, если сам молчит."""
+    from app.db import DB
+    from app.stavtrack import Stavtrack
+    stv = Stavtrack(DB(tmp_path / "r.db"))
+    sensors = [{"id": 1, "name": "ДУТ", "type": "fuel", "unit": "л"}, {"id": 2, "name": "user_param4_4", "type": "fuel", "unit": "л"}]
+    stv.sensors = lambda dev_id: sensors
+    dev = {"id": 7, "name": "У 687 КА 790"}
+    fuel = lambda **v: stv.fuel_of(dev, {"sensorsAttributes": v})  # noqa: E731
+    assert fuel(ДУТ=151.0, user_param4_4=0.61)["liters"] == 151.0
+    assert fuel(ДУТ=151.0, user_param4_4=1200.0)["liters"] == 151.0          # меньше 1500 л — раньше прибавлялось
+    assert fuel(ДУТ=151.0, user_param4_4=float("nan"))["liters"] == 151.0    # датчик цистерны молчит — ДУТ остаётся
+    sensors.append({"id": 3, "name": "ДУТ 2", "type": "fuel", "unit": "л"})
+    assert fuel(**{"ДУТ": 151.0, "ДУТ 2": 100.0})["liters"] == 251.0         # два бака складываются
+    sensors[:] = [{"id": 2, "name": "user_param4_4", "type": "fuel", "unit": "л"}]
+    assert fuel(user_param4_4=300.0)["liters"] == 300.0                      # другого датчика нет — берём его
+
+
+def test_mileage_in_metres_labelled_km(tmp_path):
+    from app.db import DB
+    from app.stavtrack import Stavtrack
+    stv = Stavtrack(DB(tmp_path / "m.db"))
+    sensor = {"id": 1, "name": "Пробег", "type": "odometer", "unit": "км"}
+    stv.sensors = lambda dev_id: [sensor]
+    stv.device_for = lambda plate: {"id": 7, "name": plate}
+    got = lambda v: (setattr(stv, "positions", lambda: {7: {"sensorsAttributes": {"Пробег": v}}}), stv.mileage_km("Т427УР790"))[1]  # noqa: E731
+    assert got(153582000) == 153582.0 and got(153582) == 153582.0
+    sensor["unit"] = "м"
+    assert got(1500000) == 1500.0
+
+
+def test_import_offers_device_of_deleted_vehicle(env):
+    """Машину удалили из справочника, привязка к Ставтрэку осталась: её снова можно загрузить."""
+    ctx, local, public, logist = env
+    ctx.stavtrack.devices = lambda: [{"id": 501, "name": "М 111 ММ 790"}, {"id": 502, "name": "М 222 ММ 790"}]
+    ctx.db.save_vehicle({"plate": "М222ММ790"})
+    ctx.db.x("INSERT INTO st_links(plate, device_id) VALUES('М111ММ790', 501), ('М222ММ790', 502)")
+    ctx.db.x("UPDATE logists SET admin=1, role='admin' WHERE login='olga'")
+    code, got = call(public, "/api/logist/stavtrack/import", token=logist)
+    assert code == 200 and [(g["device_id"], g["plate"]) for g in got] == [(501, "М111ММ790")]
+    assert call(public, "/api/logist/stavtrack/import", "POST", {"items": [{"device_id": 501, "plate": "М111ММ790"}]}, logist)[0] == 200
+    assert ctx.db.vehicle("М111ММ790") and call(public, "/api/logist/stavtrack/import", token=logist)[1] == []

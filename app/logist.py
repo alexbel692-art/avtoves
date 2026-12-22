@@ -3097,7 +3097,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
         except StError as ex:
             raise Bad(str(ex), 502) from ex
         if request.method == "GET":
-            linked = {r["device_id"] for r in db.q("SELECT device_id FROM st_links")}
+            # машину удалили из справочника, а привязка осталась — устройство снова предлагаем загрузить
+            linked = {r["device_id"] for r in db.q("SELECT device_id FROM st_links WHERE plate IN (SELECT plate FROM vehicles)")}
             auto = set()
             for v in db.vehicles():
                 d = stv.device_for(v["plate"])

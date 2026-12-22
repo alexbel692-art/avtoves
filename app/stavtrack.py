@@ -298,8 +298,9 @@ class Stavtrack:
         for r in self.readings(dev["id"], pos):
             if r["type"] == "odometer" and isinstance(r["value"], (int, float)) and r["value"] > 0:
                 unit = str(r.get("unit") or "").lower()
-                return round(float(r["value"]) / (1 if "км" in unit or "km" in unit else 1000), 1) \
-                    if unit else round(float(r["value"]) / (1000 if r["value"] > 3_000_000 else 1), 1)
+                # подписано «км», а число в метрах (153 582 000 «км» с CAN-шины): столько машина не проедет
+                metres = r["value"] > 3_000_000 or (unit and "км" not in unit and "km" not in unit)
+                return round(float(r["value"]) / (1000 if metres else 1), 1)
         attrs = pos.get("attributes") or {}
         for key in ("odometer", "totalDistance"):          # метры
             v = attrs.get(key)
@@ -343,6 +344,9 @@ class Stavtrack:
                 continue
             if num is not None and abs(num) > 1:
                 others.append((nm, num))
+        # есть датчик с понятным названием («ДУТ», «Топливо») — безымянный «user_param4_4» с типом «топливо»
+        # баком не считаем: в Ставтрэке так остаётся объём газа в цистерне
+        named = any(self._fuel_word(s_) and (s_["id"] in allowed or self._tank_like(s_, names)) for s_ in sensors)
         out = []
         for s_ in sensors:
             if s_.get("type") != "fuel" and not self._tank_like(s_, names):
@@ -363,10 +367,22 @@ class Stavtrack:
                 use = False
                 why = f"{num:g} л — больше, чем помещается в баки ({too_big:g} л): это цистерна" + (
                     f" ({pct:g} % от ≈{num / pct * 100:,.0f} л)".replace(",", " ") if pct else "")
+            elif named and self._raw_name(name):
+                use, why = False, "служебный параметр трекера, а не бак: топливо берётся с датчика с названием"
             else:
                 use, why = True, ""
             out.append({"name": name, "value": num, "use": use, "why": why, "twin": twin})
         return out
+
+    @staticmethod
+    def _fuel_word(sensor: dict) -> bool:
+        name = str(sensor.get("name") or "").lower()
+        return "топл" in name or "дут" in name or "бак" in name
+
+    @staticmethod
+    def _raw_name(name: str) -> bool:
+        """Название — имя параметра трекера (user_param4_4, io_270), а не то, что вписал человек."""
+        return bool(re.fullmatch(r"[a-z]+[a-z_]*\d+(_\d+)*", name.strip().lower()))
 
     @staticmethod
     def _tank_like(sensor: dict, names: list[str]) -> bool:
