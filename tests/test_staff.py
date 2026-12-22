@@ -662,3 +662,51 @@ def test_tare_fix_recalculates_recent_gas(tmp_path):
     db.save_vehicle({"plate": "Т618СН797", "tare": 10270})
     assert db.trip(fresh["trip"]["id"])["gas_in"] == 2190.0
     assert db.trip(old["trip"]["id"])["gas_in"] == 2000.0             # старый рейс — по прежней таре
+
+
+def test_day_close_frees_vehicle(env):
+    """Водитель закрыл день — он снят с машины и на сервере, и в телефоне; новое назначение поздняя запись не снимает."""
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    did = ctx.db.q("SELECT id FROM drivers WHERE login='ivanov'")[0]["id"]
+    assign = lambda who, plate="Т100АА26": call(public, f"/api/logist/drivers/{who}/vehicle", "POST", {"plate": plate}, logist)[0]  # noqa: E731
+    row = lambda: ctx.db.q("SELECT as_plate, as_by FROM drivers WHERE id=?", (did,))[0]  # noqa: E731
+    assert assign(did) == 200
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        errors = []
+        page = browser.new_context(viewport={"width": 390, "height": 844}, locale="ru-RU").new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("window.Android = { notify() {}, requestPush() {}, requestLocation() {} };")
+        page.goto(APP_HTML.as_uri())
+        page.fill("#server", public)
+        page.fill("#login", "ivanov")
+        page.fill("#password", PASSWORD)
+        page.click("#enter")
+        expect(page.locator("#change-vehicle")).to_contain_text("100")
+        page.click("nav button:has-text('День')")
+        page.click("#close-day")
+        page.click("#dialog-yes")
+        expect(page.locator("#day-closed")).to_contain_text("Машина свободна")
+        expect(page.locator("#close-day")).to_have_count(0)
+        for _ in range(50):
+            if row()["as_plate"] == "":
+                break
+            page.wait_for_timeout(100)
+        assert row() == {"as_plate": "", "as_by": "день закрыт"}
+        page.screenshot(path=SHOTS / "app-day-closed.png", full_page=True)
+        # после перезапуска приложения машина не возвращается
+        page.reload()
+        expect(page.locator("#no-vehicle")).to_be_visible()
+        page.wait_for_timeout(500)
+        expect(page.locator("#no-vehicle")).to_be_visible()
+        browser.close()
+    assert errors == []
+    log = ctx.db.q("SELECT * FROM assign_log WHERE driver_id=? ORDER BY id DESC LIMIT 1", (did,))[0]
+    assert log["ended_at"] and log["end_reason"] == "водитель закрыл день"
+    # машину можно отдать другому; вернули Иванову — вчерашнее закрытие без связи её уже не снимет
+    other = ctx.db.q("SELECT id FROM drivers WHERE login='petrov'")[0]["id"]
+    assert assign(other) == 200 and assign(other, "") == 200 and assign(did) == 200
+    late = (datetime.now() - timedelta(minutes=5)).isoformat(timespec="seconds")
+    res = call(public, "/api/app/sync", "POST", {"ops": [{"op_id": "x", "type": "day_close", "at": late}]}, driver_token(public))[1]
+    assert res["results"][0]["ok"] and row()["as_plate"] == "Т100АА26"

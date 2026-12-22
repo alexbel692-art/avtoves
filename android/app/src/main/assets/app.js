@@ -261,7 +261,7 @@ async function sync(quiet) {
       data.assignedAt = as.at;
       data.picked = false;
       if (switched && !first) toast('Логист назначил машину: ' + as.plate + (as.trailer ? ' + ' + as.trailer : ''));
-    } else if (!data.picked) {
+    } else if (!data.picked && !data.queue.some((op) => op.type === 'day_close')) {   // день закрыт, но сервер ещё не знает — машину не возвращаем
       data.plate = data.me.plate || '';
       data.trailer = data.me.trailer || '';
     }
@@ -930,6 +930,7 @@ function describeOp(op) {
   if (op.type === 'order_status') return `${op.stage === 'go' ? 'Еду к клиенту' : 'На месте'}: ${op.label}`;
   if (op.type === 'refuel') return `Дозаправка газом ${op.station_label}, ${op.tonnes ? fmt(op.tonnes) + ' т' : fmt(op.liters) + ' л'}`;
   if (op.type === 'fuel') return `Заправка топливом ${op.plate}, ${fmt(op.liters)} л`;
+  if (op.type === 'day_close') return `Закрытие дня, машина ${op.plate}`;
   if (op.type === 'issue') return `Механику: ${op.plate}, «${op.text.slice(0, 40)}»`;
   if (op.type === 'base_load') return `Загрузка на базе ${op.base_label}, ${op.tonnes ? fmt(op.tonnes) + ' т' : fmt(op.kg) + ' кг'}`;
   return `Удаление выгрузки ${op.label}`;
@@ -1255,7 +1256,29 @@ function shiftCard(day) {
       el('div', null, el('b', null, fmt(u.total)), el('span', null, 'л слито, выгрузок: ' + u.list.length)),
       el('div', null, el('b', null, fmt(r.tonnes)), el('span', null, 'т газа долито')),
       el('div', null, el('b', null, fmt(fuelsFor(day).total)), el('span', null, 'л топлива заправлено')),
-      el('div', { class: unsent ? 'bad' : '' }, el('b', null, String(unsent)), el('span', null, unsent ? 'не отправлено — нужна связь' : 'всё отправлено'))));
+      el('div', { class: unsent ? 'bad' : '' }, el('b', null, String(unsent)), el('span', null, unsent ? 'не отправлено — нужна связь' : 'всё отправлено'))),
+    day !== localDate() ? null
+      : data.plate ? el('button', { class: 'main', id: 'close-day', onclick: closeDay }, icon('check'), 'Закрыть день')
+        : data.dayClosed && localDate(new Date(data.dayClosed)) === day
+          ? el('p', { class: 'hint', id: 'day-closed' }, 'День закрыт в ' + new Date(data.dayClosed).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + '. Машина свободна.') : null);
+}
+// закрыть день: водитель снимается с машины; завтра выбирает её сам или назначает логист
+function closeDay() {
+  const left = activeOrders().filter((o) => !o.day || o.day <= localDate()).length;
+  ask(`Закрыть день и освободить машину ${data.plate}${data.trailer ? ' + ' + data.trailer : ''}?`
+    + (left ? ` Невыполненных заказов: ${left}, они останутся за вами.` : ''), 'Закрыть день', () => {
+    const at = new Date().toISOString();
+    enqueue({ type: 'day_close', at, plate: data.plate });
+    data.plate = '';
+    data.trailer = '';
+    data.picked = false;
+    data.dayClosed = at;
+    if (data.me) { data.me.assigned = null; data.me.road = null; }
+    saveData();
+    toast('День закрыт, машина свободна');
+    render();
+    sync();
+  });
 }
 
 // ----- обновление приложения: сервер знает последнюю версию, приложение предлагает «Обновить» -----

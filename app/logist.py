@@ -1190,6 +1190,17 @@ def build_routes(ctx, public: bool) -> list[Route]:
              (iid, d["id"], d["name"], plate, what, rel, local_ts(op.get("at"))))
         push_staff("mechanic", f"Водитель: {plate}", f"{d['name']}: {what}")
 
+    def apply_day_close(d: dict, op: dict):
+        """Водитель закрыл день: он снимается с машины и прицепа, машина свободна для другого водителя."""
+        at = local_ts(op.get("at"))
+        cur = db.q("SELECT as_plate, as_at FROM drivers WHERE id=?", (d["id"],))[0]
+        # запись дошла поздно (не было связи), а логист уже назначил машину заново — новое назначение не трогаем
+        if cur["as_at"] and str(cur["as_at"])[:19] > at:
+            return
+        db.x("UPDATE drivers SET as_plate='', as_trailer='', as_at=?, as_by='день закрыт' WHERE id=?", (at, d["id"]))
+        end_assignment(db, d["id"], at, d["name"], "водитель закрыл день")
+        ctx.ctrl.event(f"Водитель {d['name']} закрыл день" + (f", машина {cur['as_plate']} свободна" if cur["as_plate"] else ""))
+
     def apply_order_fail(d: dict, op: dict):
         found = db.q("SELECT * FROM orders WHERE id=?", (op.get("order_id"),))
         if not found or found[0]["driver_id"] != d["id"]:
@@ -1290,7 +1301,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
             try:
                 kinds = {"unload": apply_unload, "delete": apply_delete, "order_fail": apply_order_fail,
                          "refuel": apply_refuel, "order_status": apply_order_status, "fuel": apply_fuel,
-                         "base_load": apply_base_load, "issue": apply_issue, "order_pass": apply_order_pass}
+                         "base_load": apply_base_load, "issue": apply_issue, "order_pass": apply_order_pass,
+                         "day_close": apply_day_close}
                 if not isinstance(op, dict) or op.get("type") not in kinds:
                     raise Bad("Неизвестный тип записи")
                 kinds[op["type"]](d, op)
