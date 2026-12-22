@@ -527,6 +527,7 @@ def test_driver_app_and_logist_cabinet_in_browser(env):
         desk.click("dialog button:has-text('Отмена')")
         desk.click("nav [data-tab=legs]")
         expect(desk.locator("#legs thead")).to_contain_text("Топливо, л")
+        assert desk.evaluate("(() => { const b = document.querySelector('#legs').parentNode; return b.scrollWidth - b.clientWidth; })()") <= 1
         # У логиста нет пользователей и подключений — только свой пароль
         for hidden in ("drivers", "stavtrack", "routing", "amocrm", "driverapp", "clients"):
             expect(desk.locator(f"nav [data-tab={hidden}]")).to_have_count(0)
@@ -543,7 +544,7 @@ def test_driver_app_and_logist_cabinet_in_browser(env):
         expect(desk.locator("aside .brand small")).to_have_text("Администратор")
         expect(desk.locator("main h1")).to_have_text("Сотрудники")
         expect(desk.locator("nav button[data-tab]")).to_have_text(["Сотрудники", "Водители", "amoCRM", "Ставтрэк",
-                                                         "Маршруты", "Приложение водителя"])
+                                                         "Маршруты", "Приложение водителя", "Копии базы", "Журнал изменений"])
         expect(desk.locator("#logists tbody tr")).to_have_count(2)
         expect(desk.locator("#logists")).to_contain_text("Администратор")
         desk.click("nav [data-tab=drivers]")

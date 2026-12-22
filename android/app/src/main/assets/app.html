@@ -190,6 +190,15 @@ textarea { width: 100%; font: inherit; font-size: 17px; padding: 12px 14px; bord
 .dialog { position: fixed; inset: 0; z-index: 20; background: rgba(10,14,18,.55); display: flex; align-items: flex-end; justify-content: center; }
 .dialog > div { background: #fff; border-radius: 22px 22px 0 0; padding: 22px 18px calc(18px + env(safe-area-inset-bottom)); max-width: 560px; width: 100%; }
 .dialog p { font-size: 18px; }
+.dialog > .sheet { background: var(--paper); border-radius: 22px 22px 0 0; padding: 22px 18px calc(18px + env(safe-area-inset-bottom)); max-width: 560px; width: 100%; max-height: 92vh; overflow-y: auto; }
+article.plan-m .top2, article.alert-m .top2 { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; font-weight: 700; } article.plan-m .chip, article.alert-m .chip { flex: none; }
+.sheet label { margin-top: 10px; } .sheet input, .sheet select { min-height: 50px; }
+.sheet > .twin { position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom)); background: var(--paper); padding: 10px 0 calc(18px + env(safe-area-inset-bottom)); margin-bottom: calc(-18px - env(safe-area-inset-bottom)); }
+.sheet > .danger { position: relative; margin-top: 24px !important; }
+.sheet .danger { margin-top: 10px; color: var(--bad); }
+.meta.late { color: var(--bad); font-weight: 600; } .to-list { display: inline-flex; width: auto; margin-top: 6px; }
+.issue-m .twin .ok-btn { margin-top: 0; }
+.car-row .r .n-parts { font-weight: 600; } .page > .quiet { margin-top: 8px; }
 .dialog .twin { margin-top: 16px; }
 .toast { position: fixed; z-index: 30; left: 14px; right: 14px; bottom: calc(var(--bar-h) + 14px); max-width: 532px; margin: 0 auto; background: var(--ink); color: #fff; padding: 15px; border-radius: 14px; text-align: center; font-weight: 600; }
 

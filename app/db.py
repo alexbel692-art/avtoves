@@ -284,6 +284,86 @@ class DB:
             self.x("DELETE FROM trips WHERE id=?", (tid,))
         self.x("DELETE FROM weighings WHERE id=?", (wid,))
 
+    def fix_weighing(self, wid: int, *, plate: str, trailer: str, driver: dict | None, kind: str, trip_hours: float):
+        """Логист исправил взвешивание: номер, прицеп, водителя или «приехал / уехал». Вес не меняется.
+        Другой номер или направление — взвешивание вынимается из своего рейса и встаёт в подходящий."""
+        with self.lock:
+            w = self.q("SELECT * FROM weighings WHERE id=?", (wid,))[0]
+            name = (driver or {}).get("name", "")
+            did = (driver or {}).get("id")
+            moved = w["plate"] != plate or w["kind"] != kind
+            self.x("UPDATE weighings SET plate=?, trailer=?, driver_id=?, operator=?, kind=? WHERE id=?",
+                   (plate, trailer, did, name or w["operator"], kind, wid))
+            if w["plate"] != plate and self.q("SELECT 1 FROM sqlite_master WHERE name='weigh_fuel'"):
+                self.x("DELETE FROM weigh_fuel WHERE weighing_id=?", (wid,))     # это показания другой машины
+            if kind == "tare":
+                return
+            tid = w["trip_id"]
+            if moved:
+                tid = self._attach(wid, self._detach(wid), trip_hours)
+            t = self.trip(tid) if tid else None
+            if not t:
+                return
+            if driver and (moved or t["driver_id"] in (None, w["driver_id"])):
+                self.x("UPDATE trips SET driver=?, driver_id=? WHERE id=?", (name, did, tid))
+            self.x("UPDATE trips SET trailer=?, updated=?, exported_1c=0 WHERE id=?", (trailer, now_iso(), tid))
+            self.x("UPDATE weighings SET trailer=? WHERE trip_id=?", (trailer, tid))
+            self.recalc_gas(tid, force=True)
+
+    def _detach(self, wid: int) -> dict:
+        """Вынуть взвешивание из рейса; второе взвешивание этого рейса остаётся рейсом само по себе."""
+        w = self.q("SELECT * FROM weighings WHERE id=?", (wid,))[0]
+        t = self.trip(w["trip_id"]) if w["trip_id"] else None
+        self.x("UPDATE weighings SET trip_id=NULL WHERE id=?", (wid,))
+        if not t:
+            return {}
+        reset = "w2_id=NULL,w2_ts=NULL,w2=NULL,gross=NULL,tare=NULL,net=NULL,direction='',status='open',exported_1c=0"
+        if t["w2_id"] == wid:
+            self.x(f"UPDATE trips SET {reset},gas_out=NULL,fuel2_l=NULL,updated=? WHERE id=?", (now_iso(), t["id"]))
+            self.recalc_gas(t["id"])
+        elif t["w2_id"]:
+            self.x(f"UPDATE trips SET w1_id=w2_id,w1_ts=w2_ts,w1=w2,{reset},comment='убытие без отметки приезда',updated=? "
+                   "WHERE id=?", (now_iso(), t["id"]))
+            self.recalc_gas(t["id"])
+        else:
+            self.x("DELETE FROM trips WHERE id=?", (t["id"],))
+        return t
+
+    def _attach(self, wid: int, was: dict, trip_hours: float) -> int:
+        w = self.q("SELECT * FROM weighings WHERE id=?", (wid,))[0]
+        at = datetime.fromisoformat(w["ts"])
+        early = (at - timedelta(hours=trip_hours)).isoformat(timespec="seconds")
+        late = (at + timedelta(hours=trip_hours)).isoformat(timespec="seconds")
+        pair = None
+        if w["plate"] and w["kind"] != "arrival":         # выезд закрывает открытый приезд этой машины
+            pair = self.q("SELECT t.* FROM trips t LEFT JOIN weighings a ON a.id=t.w1_id WHERE t.plate=? AND t.status='open' "
+                          "AND COALESCE(a.kind,'')<>'departure' AND t.w1_ts<=? AND t.w1_ts>=? ORDER BY t.w1_ts DESC LIMIT 1",
+                          (w["plate"], w["ts"], early))
+        elif w["plate"]:                                   # приезд встаёт перед выездом, оставшимся без него
+            pair = self.q("SELECT * FROM trips WHERE plate=? AND w1_ts>=? AND w1_ts<=? ORDER BY w1_ts LIMIT 1",
+                          (w["plate"], w["ts"], late))
+            if pair and (pair[0]["w2_id"] or pair[0]["status"] != "open" or not self.q(
+                    "SELECT 1 FROM weighings WHERE id=? AND kind='departure'", (pair[0]["w1_id"],))):
+                pair = None
+        if not pair:
+            veh = self.vehicle(w["plate"]) or {}
+            tid = self.x("INSERT INTO trips(plate,trailer,w1_id,w1_ts,w1,counterparty,cargo,driver,driver_id,comment,updated) "
+                         "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                         (w["plate"], w["trailer"], wid, w["ts"], w["weight"], was.get("counterparty") or veh.get("counterparty", ""),
+                          was.get("cargo", ""), w["operator"], w["driver_id"],
+                          "убытие без отметки приезда" if w["kind"] == "departure" else "", now_iso()))
+        else:
+            t = pair[0]
+            tid = t["id"]
+            mine, other = (wid, w["ts"], w["weight"]), (t["w1_id"], t["w1_ts"], t["w1"])
+            one, two = (mine, other) if w["kind"] == "arrival" else (other, mine)
+            gross, tare = max(one[2], two[2]), min(one[2], two[2])
+            self.x("UPDATE trips SET w1_id=?,w1_ts=?,w1=?,w2_id=?,w2_ts=?,w2=?,gross=?,tare=?,net=?,direction=?,status='closed',"
+                   "comment=CASE WHEN comment='убытие без отметки приезда' THEN '' ELSE comment END,updated=?,exported_1c=0 WHERE id=?",
+                   (*one, *two, gross, tare, gross - tare, "in" if one[2] >= two[2] else "out", now_iso(), tid))
+        self.x("UPDATE weighings SET trip_id=? WHERE id=?", (tid, wid))
+        return tid
+
     def set_tare_from_weighing(self, wid: int) -> dict:
         """«Это пустая машина»: вес взвешивания становится тарой в справочнике.
         Со сцепкой: если известна тара тягача — запоминаем тару прицепа (и наоборот)."""
@@ -406,6 +486,13 @@ class DB:
                "comment=excluded.comment,kind=excluded.kind",
                {k: v[k] for k in ("plate", "model", "counterparty", "driver", "tare", "tank_l", "blocked", "comment",
                                   "kind")})
+        log = getattr(self, "audit", None)
+        if log and old:
+            show = lambda x: f"{x:g}" if x is not None else "—"      # noqa: E731
+            pairs = [(n, show(old.get(k)), show(v[k])) for k, n in (("tare", "тара, кг"), ("tank_l", "цистерна, л"))
+                     if old.get(k) != v[k]]
+            log(v.get("_who") or "весовая", "Машина", v["plate"], "; ".join(f"{n}: {a}" for n, a, _ in pairs),
+                "; ".join(f"{n}: {b}" for n, _, b in pairs))
         # тара по взвешиванию — запоминаем его (ДУТ в таре); тару вписали руками — топливо в ней по настройке
         if v.get("_tare_wid"):
             self.x("UPDATE vehicles SET tare_wid=? WHERE plate=?", (v["_tare_wid"], v["plate"]))

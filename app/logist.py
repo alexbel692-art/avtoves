@@ -30,7 +30,7 @@ from . import settings as st
 from .plates import normalize as norm_plate
 from .routing import PRECISE, RouteError, Routing, best_order
 from . import bases as gas_bases
-from . import garage
+from . import care, garage, parts
 from .updates import Updates
 from .amocrm import ROLES as AMO_ROLES, AmoCRM, AmoError, clean_domain
 from .stavtrack import Stavtrack, StError, lpg_pct
@@ -503,6 +503,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
     init_db(db)
     gas_bases.init(db)
     garage.init(db)
+    parts.init(db)
+    care.init(db)
     upd = getattr(ctx, "updates", None) or Updates(ctx.cfg["data_dir"], (ctx.cfg.get("app_update") or {}).get("repo", ""))
     ctx.updates = upd
     # передачи заказов между водителями — для логиста: кто, кому, почему
@@ -578,9 +580,10 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 db.x("DELETE FROM push_tokens WHERE token=?", (dead,))
         threading.Thread(target=work, name="push", daemon=True).start()
 
-    def push_staff(role: str, title: str, body_: str):
-        toks = [r["token"] for r in db.q("SELECT p.token FROM staff_push p JOIN logists l ON l.id=p.logist_id "
-                                          "WHERE l.role=? AND l.active=1", (role,))]
+    def push_staff(role: str, title: str, body_: str, base: int | None = None):
+        toks = [r["token"] for r in db.q("SELECT p.token, l.bases FROM staff_push p JOIN logists l ON l.id=p.logist_id "
+                                          "WHERE l.role=? AND l.active=1", (role,))
+                if base is None or str(base) in [x.strip() for x in (r["bases"] or "").split(",")]]
         if not toks or not pusher.ready():
             return
 
@@ -588,6 +591,9 @@ def build_routes(ctx, public: bool) -> list[Route]:
             for dead in pusher.send(toks, title, body_):
                 db.x("DELETE FROM staff_push WHERE token=?", (dead,))
         threading.Thread(target=work, name="push-staff", daemon=True).start()
+
+    def log_change(u: dict, what: str, obj: str, was: str = "", now: str = ""):
+        care.audit(db, u.get("name") or u.get("login") or "", what, obj, was, now)
 
     def lcfg() -> dict:
         c = ctx.cfg.get("logist") or {}
@@ -872,9 +878,9 @@ def build_routes(ctx, public: bool) -> list[Route]:
             "fuels": db.q("SELECT id, plate, liters, sum_rub, ts, comment FROM fuel_fills WHERE driver_id=? "
                           "AND deleted IS NULL AND ts>=? ORDER BY ts DESC", (d["id"], since)),
             "density": density(),
-            "issues": db.q("SELECT id, plate, text, created, done_at, done_by, done_note FROM issues "
-                           "WHERE driver_id=? AND (done_at IS NULL OR created>=?) ORDER BY created DESC, rowid DESC",
-                           (d["id"], since)),
+            "issues": [{**i, "parts": "" if i["done_at"] else parts.issue_text(db, i["id"])} for i in db.q(
+                "SELECT id, plate, text, created, done_at, done_by, done_note FROM issues "
+                "WHERE driver_id=? AND (done_at IS NULL OR created>=?) ORDER BY created DESC, rowid DESC", (d["id"], since))],
             "bases": db.q("SELECT id, name, scale FROM bases WHERE active=1 ORDER BY id"),
             "base_loads": db.q("SELECT m.op_id AS id, m.plate, ROUND(m.liters*?/1000, 3) AS tonnes, m.ts, b.name AS base "
                                "FROM base_moves m "
@@ -1236,6 +1242,10 @@ def build_routes(ctx, public: bool) -> list[Route]:
         push(to["id"], f"Заказ от {d['name']}", f"{o['client']}: {o['liters']:g} л" + (f". {note}" if note else ""))
         ctx.ctrl.event(f"{d['name']} передал заказ «{o['client']}» водителю {to['name']}" + (f": {note}" if note else ""))
 
+    def unload_name(r: dict) -> str:
+        c = db.q("SELECT name FROM clients WHERE id=?", (r["client_id"],))
+        return f"{r['ts'][8:10]}.{r['ts'][5:7]} {r['ts'][11:16]}, {r['driver']}, {c[0]['name'] if c else ''}"
+
     def apply_delete(d: dict, op: dict):
         rows = db.q("SELECT * FROM unloads WHERE id=?", (str(op.get("unload_id")),))
         if not rows or rows[0]["deleted"]:
@@ -1248,6 +1258,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         if r["invoice"] == "done":
             raise Bad("По выгрузке уже выставлен счёт: обратитесь к логисту")
         db.x("UPDATE unloads SET deleted=? WHERE id=?", (now_iso(), r["id"]))
+        care.audit(db, "водитель " + d["name"], "Выгрузка", unload_name(r), f"{care.num(r['liters'])} л", "удалена")
         if r.get("order_id"):
             db.x("UPDATE orders SET status='new', closed=NULL, unload_id=NULL WHERE id=? AND status='done'",
                  (r["order_id"],))
@@ -1605,13 +1616,14 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 "drivers": db.q("SELECT id, name FROM drivers ORDER BY name"),
                 "clients": db.q("SELECT * FROM clients WHERE manager_id=? ORDER BY name", (u["id"],)),
                 "vehicles": [{"plate": v["plate"]} for v in vs], "managers": []})
+        in_repair = parts.standing(db)
         return JSONResponse({
             "managers": managers,
             "drivers": [r | {"color": driver_color(r)} for r in db.q(
                 "SELECT id,name,login,active,plate,color,(pass_hash<>'') AS has_password FROM drivers ORDER BY name")],
             "clients": db.q("SELECT * FROM clients ORDER BY active DESC, name"),
             "vehicles": [{"plate": v["plate"], "kind": v.get("kind") or "", "tank_l": v.get("tank_l"),
-                          "tare": v.get("tare")} for v in vs],
+                          "tare": v.get("tare"), "repair": in_repair.get(v["plate"], "")} for v in vs],
         })
 
     @handler
@@ -1692,8 +1704,11 @@ def build_routes(ctx, public: bool) -> list[Route]:
     async def unload_edit(request: Request):
         u = logist_of(request)
         uid = request.path_params["uid"]
-        if not db.q("SELECT 1 FROM unloads WHERE id=? AND deleted IS NULL", (uid,)):
+        old = db.q("SELECT u.*, c.name AS client FROM unloads u LEFT JOIN clients c ON c.id=u.client_id "
+                   "WHERE u.id=? AND u.deleted IS NULL", (uid,))
+        if not old:
             raise Bad("Выгрузка не найдена", 404)
+        title = unload_name(old[0])
         if request.method == "DELETE":
             db.x("UPDATE unloads SET deleted=? WHERE id=?", (now_iso(), uid))
         else:
@@ -1709,6 +1724,14 @@ def build_routes(ctx, public: bool) -> list[Route]:
             if "warranty" in b:
                 w = b["warranty"]
                 db.x("UPDATE unloads SET warranty=? WHERE id=?", (int(w) if isinstance(w, bool) else None, uid))
+        if request.method == "DELETE":
+            log_change(u, "Выгрузка", title, f"{care.num(old[0]['liters'])} л", "удалена")
+        else:
+            new = db.q("SELECT u.*, c.name AS client FROM unloads u LEFT JOIN clients c ON c.id=u.client_id WHERE u.id=?", (uid,))[0]
+            word = {1: "выдан", 0: "не выдан", None: None}
+            log_change(u, "Выгрузка", title, *care.changes(
+                *(x | {"warranty": word.get(x["warranty"])} for x in (old[0], new)),
+                {"liters": "литры", "client": "клиент", "seal": "пломба", "warranty": "талон", "comment": "комментарий"}))
         refresh_invoice(uid)
         ctx.ctrl.event(f"Логист {u['login']}: выгрузка {'удалена' if request.method == 'DELETE' else 'исправлена'}")
         return JSONResponse({"ok": True})
@@ -1871,7 +1894,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
         if owner is not None:
             return n
         n += db.q("SELECT COUNT(*) AS n FROM clients WHERE reviewed=0 AND active=1")[0]["n"]
-        return n + len(bad_legs()) + len(failed_orders()) + len(passed_orders()) + len(fleet_alert_list())
+        return n + len(bad_legs()) + len(failed_orders()) + len(passed_orders()) + len(fleet_alert_list()) \
+            + len(overdue_orders())
 
     @handler
     async def notices(request: Request):
@@ -1895,6 +1919,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
             "unpaid": [row(r) for r in unpaid],
             "legs": [] if owner else bad_legs(),
             "failed_orders": [] if owner else failed_orders(),
+            "overdue_orders": [] if owner else overdue_orders(),
             "passed_orders": [] if owner else passed_orders(),
             "fleet_alerts": [] if owner else fleet_alert_list(),
             "new_clients": [] if owner else db.q("SELECT id, name FROM clients WHERE reviewed=0 AND active=1 ORDER BY name"),
@@ -1922,6 +1947,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
             db.conn.commit()
         if not changed:
             raise Bad("Оплата уже отмечена", 409)
+        log_change(u, "Оплата", unload_name(db.q("SELECT * FROM unloads WHERE id=?", (uid,))[0]), "не оплачено", "оплачено")
         return JSONResponse({"ok": True})
 
     @handler
@@ -1959,7 +1985,15 @@ def build_routes(ctx, public: bool) -> list[Route]:
             raise Bad("Укажите дату")
         args = (client[0], text(b.get("address"), "Адрес", 300, False), liters_value(b.get("liters")),
                 driver[0]["id"], day, text(b.get("note"), "Примечание", 300, False), b.get("id"), u["login"])
+        look = ("SELECT o.*, c.name AS client, d.name AS driver FROM orders o LEFT JOIN clients c ON c.id=o.client_id "
+                "LEFT JOIN drivers d ON d.id=o.driver_id WHERE o.id=?")
+        old = db.q(look, (b.get("id"),)) if b.get("id") else []
         oid = await asyncio.get_running_loop().run_in_executor(None, lambda: save_order(*args))
+        if old:
+            new = db.q(look, (oid,))[0]
+            log_change(u, "Заказ", f"{old[0]['client']}, {care.num(old[0]['liters'])} л на {parts.ru(old[0]['day'])}", *care.changes(
+                old[0], new, {"liters": "литры", "day": "дата", "driver": "водитель", "client": "клиент", "address": "адрес",
+                              "note": "примечание"}))
         return JSONResponse({"ok": True, "id": oid})
 
     def geo_for_order(client: dict, address: str):
@@ -2110,7 +2144,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
 
     @handler
     async def order_cancel(request: Request):
-        logist_of(request)
+        u = logist_of(request)
         rows = db.q("SELECT o.*, c.name AS client FROM orders o JOIN clients c ON c.id=o.client_id WHERE o.id=?",
                     (request.path_params["oid"],))
         if not rows:
@@ -2118,9 +2152,37 @@ def build_routes(ctx, public: bool) -> list[Route]:
         if rows[0]["status"] == "done":
             raise Bad("Заказ уже выполнен")
         db.x("UPDATE orders SET status='cancelled', closed=? WHERE id=?", (now_iso(), rows[0]["id"]))
+        log_change(u, "Заказ", f"{rows[0]['client']}, {care.num(rows[0]['liters'])} л на {parts.ru(rows[0]['day'])}", "в работе", "отменён")
         if rows[0]["status"] == "new":
             push(rows[0]["driver_id"], "Заказ отменён", f"{rows[0]['client']}: {rows[0]['liters']:g} л")
         return JSONResponse({"ok": True})
+
+    @handler
+    async def order_today(request: Request):
+        """Просроченный заказ переносится на сегодня; водитель получает уведомление."""
+        u = logist_of(request)
+        rows = db.q("SELECT o.*, c.name AS client FROM orders o JOIN clients c ON c.id=o.client_id WHERE o.id=? AND o.status='new'",
+                    (request.path_params["oid"],))
+        if not rows:
+            raise Bad("Заказ уже закрыт", 409)
+        o, day = rows[0], datetime.now().strftime("%Y-%m-%d")
+        if o["amo_lead_id"]:
+            raise Bad("Это заявка из amoCRM: поменяйте дату доставки в сделке, заказ у водителя перенесётся сам")
+        if o["day"] >= day:
+            raise Bad("Заказ не просрочен", 409)
+        pos = db.q("SELECT COALESCE(MAX(pos),0)+1 AS p FROM orders WHERE driver_id=? AND day=?", (o["driver_id"], day))[0]["p"]
+        db.x("UPDATE orders SET day=?, pos=?, go_at=NULL, here_at=NULL WHERE id=?", (day, pos, o["id"]))
+        log_change(u, "Заказ", f"{o['client']}, {care.num(o['liters'])} л", f"дата {parts.ru(o['day'])}", f"дата {parts.ru(day)}")
+        push(o["driver_id"], "Заказ перенесён на сегодня", f"{o['client']}: {o['liters']:g} л")
+        return JSONResponse({"ok": True})
+
+    def overdue_orders() -> list[dict]:
+        """Заказы прошлых дней, которые водитель не закрыл (за 30 дней)."""
+        now = datetime.now()
+        return db.q("SELECT o.id, o.day, o.liters, o.address, (o.amo_lead_id IS NOT NULL) AS amo, c.name AS client, d.name AS driver "
+                    "FROM orders o JOIN clients c ON c.id=o.client_id JOIN drivers d ON d.id=o.driver_id "
+                    "WHERE o.status='new' AND o.day<? AND o.day>=? ORDER BY o.day, o.id",
+                    (now.strftime("%Y-%m-%d"), (now - timedelta(days=30)).strftime("%Y-%m-%d")))
 
     # ---- фото пломбы к выгрузке
     @handler
@@ -2363,7 +2425,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
 
     @handler
     async def fleet_gas_api(request: Request):
-        stock_of(request)
+        fleet_user = stock_of(request)
         if request.method == "POST":
             b = await body(request)
             plate = norm_plate(str(b.get("plate") or ""))[0]
@@ -2389,7 +2451,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 raise Bad("Это тягач: газ у него в прицепе — добавьте прицеп-цистерну")
             veh.update({"kind": kind, "tank_l": round(tank) if tank else veh.get("tank_l"),
                         "model": text(b.get("model"), "Марка", 80, False) or veh.get("model") or ""})
-            db.save_vehicle(veh)
+            db.save_vehicle(veh | {"_who": fleet_user["name"] or fleet_user["login"]})
             db.x("UPDATE vehicles SET gas_fleet=1 WHERE plate=?", (plate,))
             return JSONResponse({"ok": True, "plate": plate})
         rows, choice = await fleet_rows()
@@ -2525,6 +2587,55 @@ def build_routes(ctx, public: bool) -> list[Route]:
         return JSONResponse({"vehicles": cars, "plate": plate, "from": start, "to": end, "rows": rows, "totals": totals})
 
     # ---- «Сегодня»: всё главное на одном экране
+    def tomorrow_gas(bal: dict) -> dict:
+        """Хватит ли газа на завтра: заявки amoCRM и заказы на завтра против остатка на базах."""
+        day = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+        leads = db.q("SELECT a.liters FROM amo_leads a LEFT JOIN orders o ON o.id=a.order_id WHERE a.day=? AND a.lost=0 "
+                     "AND COALESCE(o.status,'') NOT IN ('done','failed')", (day,))
+        own_ = db.q("SELECT liters FROM orders WHERE day=? AND status='new' AND amo_lead_id IS NULL", (day,))
+        need = round(sum(x["liters"] or 0 for x in leads + own_))
+        known = [b for b in bal["bases"] if b["count_ts"]]            # база без замера — остаток не известен
+        have = round(sum(max(0, b["liters"]) for b in known))
+        return {"day": day, "count": len(leads) + len(own_), "need_l": need, "have_l": have if known else None,
+                "unknown": [b["name"] for b in bal["bases"] if not b["count_ts"]],
+                "no_liters": sum(1 for x in leads + own_ if not x["liters"]),
+                "short_l": max(0, need - have) if known else None}
+
+    def attention(bal: dict) -> list[dict]:
+        """«Требует внимания» на странице «Сегодня»: что случилось и в какой раздел идти."""
+        out = []
+        add = lambda tab, text_, bad=True: out.append({"tab": tab, "text": text_, "bad": bad})      # noqa: E731
+        for o in overdue_orders()[:5]:
+            add("notices", f"Не закрыт заказ за {parts.ru(o['day'])}: {o['client']}, {o['driver']}")
+        for b in care.low_bases(db, bal["bases"]):
+            add("bases", "Мало газа. " + b["text"])
+        week = datetime.now() - timedelta(days=2)
+        odd = [w for w in weighing_rows(week.strftime("%Y-%m-%d"), datetime.now().strftime("%Y-%m-%d")) if w["warn"]]
+        for w in odd[:3]:
+            add("weighings", f"Взвешивание {w['ts'][8:10]}.{w['ts'][5:7]} {w['ts'][11:16]}{', ' + w['plate'] if w['plate'] else ''}: {w['warn']}")
+        if len(odd) > 3:
+            add("weighings", f"Ещё подозрительных взвешиваний за 3 дня: {len(odd) - 3}")
+        for a in fleet_alert_list()[:5]:
+            add("notices", f"{a['plate']}: {a['text']}")
+        for car in garage.vehicles(db):
+            for x in car["repairs"]:
+                if x["stands"]:
+                    add("parts", f"{car['plate']} в ремонте" + (f" до {parts.ru(x['eta'])}" if x["eta"] else "") + f": {x['title']}", bool(x["late_days"]))
+        for d in care.docs_soon(db)[:5]:
+            add("docs", d["text"], d["left_days"] <= 7)
+        n = lambda sql: db.q(sql)[0]["n"]      # noqa: E731
+        for cnt, title in ((n("SELECT COUNT(*) AS n FROM unloads WHERE deleted IS NULL AND paid='no'"), "Не оплачено выгрузок"),
+                           (n("SELECT COUNT(*) AS n FROM unloads WHERE deleted IS NULL AND invoice='pending'"), "Ждут счёта"),
+                           (len(bad_legs()), "Расхождений с весами"), (len(failed_orders()), "Не выполнено заказов")):
+            if cnt:
+                add("notices", f"{title}: {cnt}")
+        yesterday = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        today_ = {d["id"] for d in open_days(datetime.now().strftime("%Y-%m-%d"))}
+        for d in open_days(yesterday):
+            if d["id"] not in today_:
+                add("dispatch", f"{d['name']} не закрыл день вчера, {d['as_plate']} занята", False)
+        return out
+
     @handler
     async def today_api(request: Request):
         logist_of(request)
@@ -2560,8 +2671,9 @@ def build_routes(ctx, public: bool) -> list[Route]:
                                              "AND ts>=? GROUP BY d", (days10[0],))}
         series = {"days": days10, "leads": [by_leads.get(d, 0) for d in days10],
                   "liters": [round(by_l.get(d, 0) or 0) for d in days10]}
+        bal = gas_bases.balances(db, density())
         return JSONResponse({"day": day, "leads": cnt, "liters": liters, "series": series,
-                             "bases": gas_bases.balances(db, density()),
+                             "bases": bal, "attention": attention(bal), "tomorrow": tomorrow_gas(bal),
                              "on_road": [r | {"color": driver_color(r)} for r in on_road],
                              "notices": notice_count(None)})
 
@@ -2601,6 +2713,9 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 if cap is not None and not 0 < cap <= 100_000_000:
                     raise Bad("Объём ёмкостей: укажите число литров")
                 db.x("UPDATE bases SET capacity_l=? WHERE id=?", (cap, bid))
+            if "low_t" in b:                         # предупредить, когда газа меньше, т (пусто — 15 % объёма)
+                low = num_or_none(b.get("low_t"), "Предупредить, если осталось меньше, т", 100_000)
+                db.x("UPDATE bases SET low_t=? WHERE id=?", (low, bid))
             if b.get("scale"):                       # весы АвтоВес — только на одной базе
                 db.x("UPDATE bases SET scale=CASE WHEN id=? THEN 1 ELSE 0 END", (bid,))
             elif "scale" in b:
@@ -2684,6 +2799,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
             f.parent.mkdir(parents=True, exist_ok=True)
             f.write_bytes(doc_jpg)
             db.x("UPDATE base_moves SET photo=? WHERE id=?", (rel, mid))
+        t_ = f"{care.num(round(liters * density() / 1000, 3))} т"
+        log_change(u, "База", f"{base[0]['name']}: {gas_bases.KINDS[kind].lower()}", "", t_)
         if u["role"] == "storekeeper":
             ctx.ctrl.event(f"Кладовщик {u['name'] or u['login']}: приход на базу {base[0]['name']} "
                            f"{fmt_num(round(liters * density() / 1000, 3))} т")
@@ -2714,6 +2831,9 @@ def build_routes(ctx, public: bool) -> list[Route]:
                                            row[0]["created"] < (datetime.now() - timedelta(days=1)).isoformat()):
             raise Bad("Кладовщик удаляет только свои записи за последние сутки — остальное через логиста", 403)
         db.x("UPDATE base_moves SET deleted=? WHERE id=?", (now_iso(), mid))
+        bn = db.q("SELECT name FROM bases WHERE id=?", (row[0]["base_id"],))
+        log_change(u, "База", f"{bn[0]['name'] if bn else ''}: {gas_bases.KINDS[row[0]['kind']].lower()} за {parts.ru(row[0]['ts'])}",
+                   f"{care.num(round(row[0]['liters'] * density() / 1000, 3))} т", "удалено")
         ctx.ctrl.event(f"Логист {u['login']}: удалена запись движения газа на базе")
         return JSONResponse({"ok": True})
 
@@ -2763,6 +2883,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
                                   "at": b.get("ts"), "comment": "внёс логист " + u["login"] + (": " + note if note else ""),
                                   **({"tonnes": b.get("amount")} if unit_t else {"liters": b.get("amount")})})
             ctx.ctrl.event(f"Логист {u['login']}: дозаправка за водителя {drv[0]['name']}")
+            r_ = db.q("SELECT * FROM refuels WHERE id=?", (rid,))[0]
+            log_change(u, "Дозаправка", f"{r_['plate']}, {drv[0]['name']}, {parts.ru(r_['ts'])}", "", f"{care.num(r_['liters'])} л")
             return JSONResponse({"ok": True, "id": rid})
         start, end = period(request)
         rows = refuel_rows(start, end)
@@ -2779,9 +2901,11 @@ def build_routes(ctx, public: bool) -> list[Route]:
     async def refuel_delete(request: Request):
         u = logist_of(request)
         rid = request.path_params["rid"]
-        if not db.q("SELECT 1 FROM refuels WHERE id=? AND deleted IS NULL", (rid,)):
+        r_ = db.q("SELECT * FROM refuels WHERE id=? AND deleted IS NULL", (rid,))
+        if not r_:
             raise Bad("Заправка не найдена", 404)
         db.x("UPDATE refuels SET deleted=? WHERE id=?", (now_iso(), rid))
+        log_change(u, "Дозаправка", f"{r_[0]['plate']}, {r_[0]['driver']}, {parts.ru(r_[0]['ts'])}", f"{care.num(r_[0]['liters'])} л", "удалена")
         ctx.ctrl.event(f"Логист {u['login']}: заправка удалена")
         return JSONResponse({"ok": True})
 
@@ -3209,53 +3333,150 @@ def build_routes(ctx, public: bool) -> list[Route]:
             return JSONResponse({"configured": True, "vehicles": [], "unlinked": [], "error": str(ex), **places()})
 
     # ---- взвешивания с фото
+    def weighing_rows(start: str, end: str, limit: int = 500) -> list[dict]:
+        rows = db.q("SELECT w.*, d.name AS driver, f.liters AS fuel, f.note AS fuel_note, f.lpg AS lpg, "
+                    "t.w1_id, t.w2_id, t.gas_in, t.gas_out, t.fuel1_l, t.fuel2_l FROM weighings w "
+                    "LEFT JOIN drivers d ON d.id=w.driver_id LEFT JOIN weigh_fuel f ON f.weighing_id=w.id "
+                    "LEFT JOIN trips t ON t.id=w.trip_id "
+                    "WHERE w.ts>=? AND w.ts<=? ORDER BY w.ts DESC, w.id DESC LIMIT ?", (start, end + "T23:59:59", limit))
+        dens = density()
+        cars = {v["plate"]: v for v in db.vehicles()}
+        out = []
+        for w in rows:
+            plate, trailer = w["plate"], w.get("trailer") or ""
+            side = "in" if w.get("w1_id") == w["id"] else "out" if w.get("w2_id") == w["id"] else None
+            kg = w.get("gas_" + side) if side else None              # газ по весам: за вычетом тары и топлива по ДУТ
+            # топливо, вычтенное из газа: при взвешивании или (нет связи со Ставтрэком) с соседнего взвешивания
+            used = w.get("fuel1_l" if side == "in" else "fuel2_l") if side else None
+            lpg = json.loads(w["lpg"]) if w.get("lpg") else []
+            tanks = stv.tanks(plate, trailer) if plate else {}
+            by_sensor = care.sensor_kg(lpg, tanks, dens, lpg_pct) if lpg and kg is not None else None
+            warn = "" if w.get("kind") == "tare" and plate else care.weigh_warning(
+                plate=plate, trailer=trailer, vehicle=cars.get(plate), gas_kg=kg, density=dens, fuel_counted=used is not None,
+                tank_l=sum(tanks.values()) or None, by_sensor=by_sensor)
+            out.append({
+                # кому из сцепки не записана тара (пустой вес) — без неё газ по весам не посчитать
+                "no_tare": [p for p in (plate, trailer) if p and not (cars.get(p) or {}).get("tare")] if plate else [],
+                "id": w["id"], "ts": w["ts"], "plate": plate, "trailer": trailer, "weight": w["weight"],
+                "kind": w.get("kind") or "", "source": w.get("source") or "", "driver": w.get("driver") or "",
+                "driver_id": w.get("driver_id"), "fuel": w.get("fuel"), "fuel_note": w.get("fuel_note") or "", "fuel_used": used,
+                "gas": None if kg is None else {"kg": kg, "l": round(kg / dens), "fuel_counted": used is not None},
+                "sensor_kg": by_sensor, "sensor_diff": None if by_sensor is None else round(kg - by_sensor), "warn": warn,
+                "lpg": lpg, "lpg_pct": lpg_pct(lpg, tanks) if lpg else None, "snapshots": w["snapshots"] or ""})
+        return out
+
     @handler
     async def weighings_api(request: Request):
         logist_of(request)
         start, end = period(request)
         tok = bearer(request)
-        rows = db.q("SELECT w.*, d.name AS driver, f.liters AS fuel, f.note AS fuel_note, f.lpg AS lpg, "
-                    "t.w1_id, t.w2_id, t.gas_in, t.gas_out, t.fuel1_l, t.fuel2_l FROM weighings w "
-                    "LEFT JOIN drivers d ON d.id=w.driver_id LEFT JOIN weigh_fuel f ON f.weighing_id=w.id "
-                    "LEFT JOIN trips t ON t.id=w.trip_id "
-                    "WHERE w.ts>=? AND w.ts<=? ORDER BY w.id DESC LIMIT 500", (start, end + "T23:59:59"))
-        dens = density()
+        rows = weighing_rows(start, end)
+        for w in rows:
+            w["photos"] = [f"/api/logist/photo/{x}?t={tok}" for x in w.pop("snapshots").split(";") if x]
+        return JSONResponse(rows)
 
-        def gas_of(w):
-            """Газ в цистерне по весам при этом взвешивании (за вычетом тары и топлива по ДУТ)."""
-            if w.get("w1_id") == w["id"]:
-                kg, fuel_used = w.get("gas_in"), w.get("fuel1_l")
-            elif w.get("w2_id") == w["id"]:
-                kg, fuel_used = w.get("gas_out"), w.get("fuel2_l")
-            else:
-                return None
-            if kg is None:
-                return None
-            return {"kg": kg, "l": round(kg / dens), "fuel_counted": fuel_used is not None}
+    @handler
+    async def weighing_fix(request: Request):
+        """Логист исправляет взвешивание: номер, прицеп, водителя, «приехал / уехал». Сам вес не меняется."""
+        u = logist_of(request)
+        wid = request.path_params["wid"]
+        rows = db.q("SELECT w.*, d.name AS driver FROM weighings w LEFT JOIN drivers d ON d.id=w.driver_id WHERE w.id=?", (wid,))
+        if not rows:
+            raise Bad("Взвешивание не найдено", 404)
+        old = rows[0]
+        b = await body(request)
+        plate = norm_plate(str(b.get("plate") or ""))[0]
+        trailer = norm_plate(str(b.get("trailer") or ""))[0] if b.get("trailer") else ""
+        kind = b.get("kind", old["kind"])
+        if len(plate) < 6:
+            raise Bad("Укажите номер машины")
+        if (db.vehicle(plate) or {}).get("kind") == "trailer":
+            raise Bad("Это прицеп — выберите машину")
+        if trailer == plate:
+            raise Bad("Прицеп не может совпадать с машиной")
+        if trailer and (db.vehicle(trailer) or {}).get("kind") != "trailer":
+            raise Bad("Такого прицепа нет в справочнике")
+        if old["kind"] == "tare" and (plate, trailer, kind) != (old["plate"], old["trailer"] or "", "tare"):
+            raise Bad("По этому взвешиванию записан пустой вес. Тару исправьте в «Справочнике ТС»")
+        if kind not in (("tare",) if old["kind"] == "tare" else ("arrival", "departure", old["kind"])):
+            raise Bad("Выберите: приехал или уехал")
+        drv = db.q("SELECT id, name FROM drivers WHERE id=?", (b.get("driver_id"),)) if b.get("driver_id") else []
+        if b.get("driver_id") and not drv:
+            raise Bad("Водитель не найден")
+        db.fix_weighing(wid, plate=plate, trailer=trailer, driver=drv[0] if drv else None, kind=kind,
+                        trip_hours=float((ctx.cfg.get("weighing") or {}).get("trip_max_hours", 24)))
+        # взвесились только что — топливо и датчики новой машины ещё можно спросить у Ставтрэка
+        if plate != old["plate"] and old["ts"] > (datetime.now() - timedelta(minutes=10)).isoformat(timespec="seconds"):
+            db._weighing_hooks(wid, plate)
+        ways = {"arrival": "приехал", "departure": "уехал", "tare": "пустой вес", "": "—"}
+        log_change(u, "Взвешивание", f"{old['ts'][8:10]}.{old['ts'][5:7]} {old['ts'][11:16]}, {care.num(old['weight'])} кг", *care.changes(
+            {**old, "kind": ways.get(old["kind"], "—")},
+            {"plate": plate, "trailer": trailer, "driver": drv[0]["name"] if drv else None, "kind": ways.get(kind, "—")},
+            {"plate": "машина", "trailer": "прицеп", "driver": "водитель", "kind": "направление"}))
+        return JSONResponse({"ok": True})
 
-        tares: dict[str, float | None] = {}
+    # ---- журнал изменений: кто, когда и что поправил
+    @handler
+    async def audit_api(request: Request):
+        u = staff(request)
+        if u["role"] not in ("logist", "admin"):
+            raise Bad("Доступно логисту и администратору", 403)
+        start, end = period(request)
+        return JSONResponse(db.q("SELECT * FROM audit WHERE ts>=? AND ts<=? ORDER BY id DESC LIMIT 1000", (start, end + "T23:59:59")))
 
-        def no_tare(w) -> list[str]:
-            """Кому из сцепки не записана тара (пустой вес) — без неё газ по весам не посчитать."""
-            out = []
-            for p in (w["plate"], w.get("trailer") or ""):
-                if p:
-                    if p not in tares:
-                        tares[p] = (db.vehicle(p) or {}).get("tare")
-                    if not tares[p]:
-                        out.append(p)
-            return out
-        return JSONResponse([{
-            "no_tare": no_tare(w) if w["plate"] else [],
-            "id": w["id"], "ts": w["ts"], "plate": w["plate"], "trailer": w.get("trailer") or "", "weight": w["weight"],
-            "kind": w.get("kind") or "", "source": w.get("source") or "", "driver": w.get("driver") or "",
-            "fuel": w.get("fuel"), "fuel_note": w.get("fuel_note") or "",
-            # топливо, вычтенное из газа: при взвешивании или (нет связи со Ставтрэком) с соседнего взвешивания
-            "fuel_used": w.get("fuel1_l") if w.get("w1_id") == w["id"] else w.get("fuel2_l") if w.get("w2_id") == w["id"] else None,
-            "gas": gas_of(w), "lpg": json.loads(w["lpg"]) if w.get("lpg") else [],
-            "lpg_pct": lpg_pct(json.loads(w["lpg"]), stv.tanks(w["plate"], w.get("trailer") or "")) if w.get("lpg") else None,
-            "photos": [f"/api/logist/photo/{x}?t={tok}" for x in (w["snapshots"] or "").split(";") if x],
-        } for w in rows])
+    # ---- копии базы: только администратор
+    def backup_state() -> dict:
+        seen = db.q("SELECT value FROM kv WHERE key='backup_downloaded'")
+        return {"backups": care.backups(ctx.cfg["data_dir"]), "downloaded": seen[0]["value"] if seen else None, "keep": care.KEEP_DAYS}
+
+    @handler
+    async def backups_api(request: Request):
+        u = admin_of(request)
+        if request.method == "POST":
+            await asyncio.get_running_loop().run_in_executor(None, lambda: care.make_backup(db, ctx.cfg["data_dir"]))
+            ctx.ctrl.event(f"{u['login']}: сделана копия базы")
+        return JSONResponse(backup_state())
+
+    @handler
+    async def backup_file(request: Request):
+        u = admin_of(request)
+        name = request.path_params["name"]
+        f = care.backup_dir(ctx.cfg["data_dir"]) / name
+        if not care.NAME.fullmatch(name) or not f.is_file():
+            raise Bad("Копия не найдена", 404)
+        db.x("INSERT INTO kv(key, value) VALUES('backup_downloaded', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (now_iso(),))
+        log_change(u, "Копия базы", name, "", "скачана")
+        return FileResponse(f, media_type="application/gzip", filename=name)
+
+    # ---- документы машин: сроки ведут механик и логист
+    def docs_user(request: Request) -> dict:
+        u = staff(request)
+        if u["role"] not in ("logist", "mechanic"):
+            raise Bad("Доступно логисту и механику", 403)
+        return u
+
+    @handler
+    async def docs_api(request: Request):
+        u = docs_user(request)
+        if request.method == "GET":
+            return JSONResponse({"vehicles": care.docs(db), "kinds": care.DOCS, "soon": care.docs_soon(db), "warn_days": care.WARN_DAYS})
+        b = await body(request)
+        plate, kind = norm_plate(str(b.get("plate") or ""))[0], b.get("kind")
+        if not db.vehicle(plate):
+            raise Bad("Машина не найдена")
+        if not isinstance(kind, str) or kind not in care.DOCS:
+            raise Bad("Выберите документ")
+        until = day_or_none(b.get("until"), "Действует до")
+        old = db.q("SELECT until FROM vehicle_docs WHERE plate=? AND kind=?", (plate, kind))
+        if until:
+            db.x("INSERT INTO vehicle_docs(plate, kind, until, note, updated, by) VALUES(?,?,?,?,?,?) ON CONFLICT(plate, kind) DO UPDATE "
+                 "SET until=excluded.until, note=excluded.note, updated=excluded.updated, by=excluded.by",
+                 (plate, kind, until, text(b.get("note"), "Номер или комментарий", 120, False), now_iso(), u["login"]))
+        else:
+            db.x("DELETE FROM vehicle_docs WHERE plate=? AND kind=?", (plate, kind))
+        long = lambda d: f"{d[8:10]}.{d[5:7]}.{d[:4]}" if d else ""      # noqa: E731
+        log_change(u, "Документ", f"{plate}: {care.DOCS[kind]}", long(old[0]["until"]) if old else "", long(until) or "убран")
+        return JSONResponse({"ok": True})
 
     # ---- карта OpenStreetMap через сервер: плитка скачивается один раз и раздаётся из кэша.
     # Браузеры пользователей к OpenStreetMap не ходят, поэтому их блокировки (старый Chrome, общий адрес) не мешают.
@@ -3554,18 +3775,69 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 push_staff("mechanic", "Пора ТО" if p["stage"] == "due" else "Скоро ТО", p["text"])
         return sent
 
+    def check_late_parts() -> list[tuple[str, str]]:
+        """Запчасть не пришла в срок или ремонт затянулся — механику одно уведомление на каждый срок."""
+        late = parts.check_late(db)
+        for title, what in late:
+            push_staff("mechanic", title, what)
+        return late
+
+    def check_reminders(now: datetime | None = None) -> list[tuple[str, str]]:
+        """Раз в 15 минут: документы машин — механику, мало газа на базе — её кладовщику, вечером незакрытый день — водителю."""
+        now = now or datetime.now()
+        if not 8 <= now.hour < 23:
+            return []
+        sent = []
+        for what in care.docs_to_remind(db, now.date()):
+            push_staff("mechanic", "Документы машины", what)
+            sent.append(("mechanic", what))
+        # база: одно уведомление на случай; снова — после того, как газ привезли
+        low = {b["id"]: b for b in care.low_bases(db, gas_bases.balances(db, density())["bases"])}
+        for r in db.q("SELECT key FROM reminders WHERE key LIKE 'base:%'"):
+            if int(r["key"].split(":")[1]) not in low:
+                db.x("DELETE FROM reminders WHERE key=?", (r["key"],))
+        for bid, b in low.items():
+            if care.once(db, f"base:{bid}"):
+                push_staff("storekeeper", "Мало газа на базе", b["text"], base=bid)
+                sent.append(("storekeeper", b["text"]))
+        if now.hour >= 20:
+            day = now.strftime("%Y-%m-%d")
+            for d in open_days(day):
+                if care.once(db, f"day:{d['id']}:{day}"):
+                    what = f"Машина {d['as_plate']} ещё за вами. Закончили — нажмите «Закрыть день»"
+                    push(d["id"], "День не закрыт", what)
+                    sent.append(("driver", what))
+        return sent
+
+    def open_days(day: str) -> list[dict]:
+        """Водители, которые в этот день работали, но не закрыли его: машина ещё за ними."""
+        return db.q("SELECT id, name, as_plate FROM drivers d WHERE active=1 AND as_plate<>'' AND ("
+                    "EXISTS(SELECT 1 FROM weighings w WHERE w.driver_id=d.id AND substr(w.ts,1,10)=?) OR "
+                    "EXISTS(SELECT 1 FROM unloads u WHERE u.driver_id=d.id AND u.deleted IS NULL AND substr(u.ts,1,10)=?)) ORDER BY name",
+                    (day, day))
+
     def service_loop():
         while True:
             time.sleep(900)
             try:
+                care.nightly_backup(db, ctx.cfg["data_dir"])
+            except Exception:  # noqa: BLE001
+                logging.getLogger("logist").error("копия базы не сделана", exc_info=True)
+            try:
+                check_reminders()
+            except Exception:  # noqa: BLE001
+                logging.getLogger("logist").warning("напоминания не отправлены", exc_info=True)
+            try:
                 check_service()
+                if 8 <= datetime.now().hour < 21:          # о сроках — днём, а не сразу после полуночи
+                    check_late_parts()
             except Exception:  # noqa: BLE001
                 logging.getLogger("logist").warning("проверка ТО не удалась", exc_info=True)
 
     if not getattr(ctx, "service_started", False):
         ctx.service_started = True
         threading.Thread(target=service_loop, name="service", daemon=True).start()
-    ctx.check_service = check_service
+    ctx.check_service, ctx.check_late_parts, ctx.check_reminders = check_service, check_late_parts, check_reminders
 
     def service_alerts() -> list[dict]:
         by_id = {p["id"]: p for car in garage.vehicles(db) for p in car["plans"]}
@@ -3580,7 +3852,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
     @handler
     async def mech_vehicles(request: Request):
         mech_of(request, logist_too=True)
-        return JSONResponse({"vehicles": garage.vehicles(db), "alerts": service_alerts(), "tracker": stv.ready()})
+        return JSONResponse({"vehicles": garage.vehicles(db), "alerts": service_alerts(), "tracker": stv.ready(),
+                             "doc_kinds": care.DOCS, "docs_soon": care.docs_soon(db)})
 
     @handler
     async def mech_refresh(request: Request):
@@ -3738,6 +4011,177 @@ def build_routes(ctx, public: bool) -> list[Route]:
             raise Bad("Не найдено", 404)
         return FileResponse(f)
 
+    # ---- механик: запчасти и ремонты по машинам
+    def day_or_none(v, what: str) -> str | None:
+        v = str(v or "")[:10]
+        if not v:
+            return None
+        try:
+            return datetime.strptime(v, "%Y-%m-%d").strftime("%Y-%m-%d")
+        except ValueError as exc:
+            raise Bad(f"{what}: некорректная дата") from exc
+
+    def part_of(request: Request) -> dict:
+        rows = db.q("SELECT * FROM parts WHERE id=? AND deleted IS NULL", (request.path_params["pid"],))
+        if not rows:
+            raise Bad("Запчасть не найдена", 404)
+        return rows[0]
+
+    def repair_of(request: Request) -> dict:
+        rows = db.q("SELECT * FROM repairs WHERE id=? AND deleted IS NULL", (request.path_params["rid"],))
+        if not rows:
+            raise Bad("Ремонт не найден", 404)
+        return rows[0]
+
+    @handler
+    async def mech_parts(request: Request):
+        if request.method == "GET":          # учёт по машине: все запчасти и ремонты
+            mech_of(request, logist_too=True)
+            return JSONResponse(parts.history(db, norm_plate(request.query_params.get("plate") or "")[0]))
+        u = mech_of(request)
+        b = await body(request)
+        vals = {"name": text(b.get("name"), "Запчасть", 160), "article": text(b.get("article"), "Номер детали", 80, False),
+                "qty": text(b.get("qty"), "Количество", 40, False), "supplier": text(b.get("supplier"), "Поставщик", 120, False),
+                "price": num_or_none(b.get("price"), "Цена, ₽", 50_000_000), "note": text(b.get("note"), "Комментарий", 300, False),
+                "eta": day_or_none(b.get("eta"), "Срок доставки")}
+        if b.get("id"):
+            if not db.q("SELECT 1 FROM parts WHERE id=? AND deleted IS NULL", (b["id"],)):
+                raise Bad("Запчасть не найдена", 404)
+            db.x("UPDATE parts SET name=:name, article=:article, qty=:qty, supplier=:supplier, price=:price, note=:note, "
+                 "eta=:eta WHERE id=:id", {**vals, "id": b["id"]})
+            return JSONResponse({"ok": True, "id": b["id"]})
+        plate = norm_plate(str(b.get("plate") or ""))[0]
+        if not db.vehicle(plate):
+            raise Bad("Выберите машину")
+        issue = str(b.get("issue_id") or "")
+        if issue and not db.q("SELECT 1 FROM issues WHERE id=? AND plate=?", (issue, plate)):
+            raise Bad("Заявка водителя не найдена")
+        now = now_iso()
+        ordered = b.get("status") == "ordered"
+        pid = db.x("INSERT INTO parts(plate, name, article, qty, supplier, price, note, eta, issue_id, status, ordered_at, created, "
+                   "created_by) VALUES(:plate, :name, :article, :qty, :supplier, :price, :note, :eta, :issue_id, :status, "
+                   ":ordered_at, :created, :created_by)",
+                   {**vals, "plate": plate, "issue_id": issue, "status": "ordered" if ordered else "need",
+                    "ordered_at": now if ordered else None, "created": now, "created_by": u["name"] or u["login"]})
+        return JSONResponse({"ok": True, "id": pid})
+
+    @handler
+    async def mech_part_status(request: Request):
+        """Следующий шаг запчасти: заказана (срок, поставщик, цена) → пришла → установлена (пробег). Можно и вернуть назад."""
+        u = mech_of(request)
+        p = part_of(request)
+        b = await body(request)
+        status = b.get("status")
+        if status not in parts.STEPS:
+            raise Bad("Неизвестное состояние запчасти")
+        km = num_or_none(b.get("km"), "Пробег", 5_000_000)
+        if status == "installed" and km is None:
+            km = garage.km_of(db, p["plate"])["km"]
+        eta = day_or_none(b.get("eta"), "Срок доставки") if "eta" in b else p["eta"]
+        supplier = text(b.get("supplier"), "Поставщик", 120, False) if "supplier" in b else p["supplier"]
+        price = num_or_none(b.get("price"), "Цена, ₽", 50_000_000) if "price" in b else p["price"]
+        parts.set_status(db, p, status, now_iso(), km)
+        db.x("UPDATE parts SET eta=?, supplier=?, price=? WHERE id=?", (eta, supplier, price, p["id"]))
+        what = {"need": "снова нужна", "ordered": "заказана", "arrived": "пришла", "installed": "установлена"}[status]
+        ctx.ctrl.event(f"Механик {u['login']}: {p['plate']} — «{p['name'][:60]}» {what}")
+        return JSONResponse({"ok": True})
+
+    @handler
+    async def mech_part_delete(request: Request):
+        mech_of(request)
+        db.x("UPDATE parts SET deleted=? WHERE id=?", (now_iso(), part_of(request)["id"]))
+        return JSONResponse({"ok": True})
+
+    @handler
+    async def mech_repairs(request: Request):
+        u = mech_of(request)
+        b = await body(request)
+        started = day_or_none(b.get("started"), "Начало ремонта") or datetime.now().strftime("%Y-%m-%d")
+        vals = {"title": text(b.get("title"), "Что ремонтируем", 200), "note": text(b.get("note"), "Комментарий", 300, False),
+                "eta": day_or_none(b.get("eta"), "Срок ремонта"), "started": started,
+                "stands": 0 if str(b.get("stands", "1")) in ("0", "False", "false") else 1}
+        if vals["eta"] and vals["eta"] < started:
+            raise Bad("Срок ремонта раньше его начала")
+        if b.get("id"):
+            if not db.q("SELECT 1 FROM repairs WHERE id=? AND deleted IS NULL", (b["id"],)):
+                raise Bad("Ремонт не найден", 404)
+            db.x("UPDATE repairs SET title=:title, note=:note, eta=:eta, started=:started, stands=:stands WHERE id=:id",
+                 {**vals, "id": b["id"]})
+            return JSONResponse({"ok": True, "id": b["id"]})
+        plate = norm_plate(str(b.get("plate") or ""))[0]
+        if not db.vehicle(plate):
+            raise Bad("Выберите машину")
+        rid = db.x("INSERT INTO repairs(plate, title, note, eta, started, stands, created, created_by) "
+                   "VALUES(:plate, :title, :note, :eta, :started, :stands, :created, :created_by)",
+                   {**vals, "plate": plate, "created": now_iso(), "created_by": u["name"] or u["login"]})
+        ctx.ctrl.event(f"Механик {u['login']}: {plate} — ремонт «{vals['title'][:60]}»"
+                       + (f", готовность {parts.ru(vals['eta'])}" if vals["eta"] else ""))
+        return JSONResponse({"ok": True, "id": rid})
+
+    @handler
+    async def mech_repair_done(request: Request):
+        u = mech_of(request)
+        r = repair_of(request)
+        b = await body(request)
+        if b.get("undo"):
+            db.x("UPDATE repairs SET done_at=NULL, done_by='', done_note='', done_km=NULL WHERE id=?", (r["id"],))
+            return JSONResponse({"ok": True})
+        km = num_or_none(b.get("km"), "Пробег", 5_000_000)
+        db.x("UPDATE repairs SET done_at=?, done_by=?, done_note=?, done_km=? WHERE id=?",
+             (now_iso(), u["name"] or u["login"], text(b.get("note"), "Что сделали", 300, False),
+              km if km is not None else garage.km_of(db, r["plate"])["km"], r["id"]))
+        ctx.ctrl.event(f"Механик {u['login']}: {r['plate']} — ремонт «{r['title'][:60]}» закончен")
+        return JSONResponse({"ok": True})
+
+    @handler
+    async def mech_repair_delete(request: Request):
+        mech_of(request)
+        db.x("UPDATE repairs SET deleted=? WHERE id=?", (now_iso(), repair_of(request)["id"]))
+        return JSONResponse({"ok": True})
+
+    @handler
+    async def mech_parts_xlsx(request: Request):
+        """Учёт в Excel: запчасти и ремонты за год по всем машинам или по одной."""
+        mech_of(request, logist_too=True)
+        from openpyxl import Workbook
+        from openpyxl.styles import Font
+        year = request.query_params.get("year") or str(datetime.now().year)
+        if not re.fullmatch(r"\d{4}", year):
+            raise Bad("Некорректный год")
+        plate = norm_plate(request.query_params.get("plate") or "")[0]
+        cond, args = (" AND plate=?", (year, plate)) if plate else ("", (year,))
+        names = {"need": "Нужна", "ordered": "Заказана", "arrived": "Пришла", "installed": "Установлена"}
+        day = lambda v: ".".join(reversed(v[:10].split("-"))) if v else ""  # noqa: E731
+        wb = Workbook()
+
+        def sheet(ws, title, head, rows, widths):
+            ws.title = title
+            ws.append(head)
+            for c in ws[1]:
+                c.font = Font(bold=True)
+            for r in rows:
+                ws.append([safe_cell(x) for x in r])
+            for i, w in enumerate(widths):
+                ws.column_dimensions["ABCDEFGHIJKLM"[i]].width = w
+        rows = db.q("SELECT * FROM parts WHERE deleted IS NULL AND substr(COALESCE(installed_at, created), 1, 4)=?" + cond
+                    + " ORDER BY plate, id", args)
+        sheet(wb.active, "Запчасти", ["Машина", "Запчасть", "Номер детали", "Кол-во", "Поставщик", "Цена, ₽", "Состояние", "Заказана",
+                                      "Срок доставки", "Пришла", "Установлена", "Пробег, км", "Комментарий"],
+              [[p["plate"], p["name"], p["article"], p["qty"], p["supplier"], p["price"], names[p["status"]], day(p["ordered_at"]),
+                day(p["eta"]), day(p["arrived_at"]), day(p["installed_at"]), p["installed_km"], p["note"]] for p in rows],
+              (13, 32, 18, 10, 20, 12, 13, 12, 14, 12, 13, 12, 30))
+        rep = db.q("SELECT * FROM repairs WHERE deleted IS NULL AND substr(started, 1, 4)=?" + cond + " ORDER BY plate, id", args)
+        sheet(wb.create_sheet(), "Ремонты", ["Машина", "Что ремонтировали", "Начало", "Срок", "Закончен", "Дней", "Машина стояла",
+                                             "Пробег, км", "Что сделали"],
+              [[r["plate"], r["title"], day(r["started"]), day(r["eta"]), day(r["done_at"]), parts.repair_days(r),
+                "да" if r["stands"] else "нет", r["done_km"], r["done_note"]] for r in rep], (13, 36, 12, 12, 12, 8, 14, 12, 36))
+        total: dict[str, float] = {}
+        for p in rows:
+            if p["status"] == "installed":
+                total[p["plate"]] = total.get(p["plate"], 0) + (p["price"] or 0)
+        sheet(wb.create_sheet(), "Затраты", ["Машина", "Установлено запчастей на, ₽"], sorted(total.items(), key=lambda x: -x[1]), (13, 28))
+        return xlsx_out(wb, f"zapchasti_{year}.xlsx")
+
     @handler
     async def leg_done(request: Request):
         logist_of(request)
@@ -3773,6 +4217,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/notices", notices),
         Route("/api/logist/unloads/{uid}/paid", paid_mark, methods=["POST"]),
         Route("/api/logist/orders", orders_api, methods=["GET", "POST"]),
+        Route("/api/logist/orders/{oid:int}/today", order_today, methods=["POST"]),
         Route("/api/logist/orders/{oid:int}/cancel", order_cancel, methods=["POST"]),
         Route("/api/logist/orders/route", orders_route, methods=["POST"]),
         Route("/api/logist/routing", routing_api, methods=["GET", "POST"]),
@@ -3800,6 +4245,11 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/amocrm/meta", amo_meta_api),
         Route("/api/amocrm/hook/{secret}", amo_hook, methods=["POST"]),
         Route("/api/logist/weighings", weighings_api),
+        Route("/api/logist/weighings/{wid:int}", weighing_fix, methods=["POST"]),
+        Route("/api/logist/audit", audit_api),
+        Route("/api/logist/backups", backups_api, methods=["GET", "POST"]),
+        Route("/api/logist/backups/{name}", backup_file),
+        Route("/api/logist/docs", docs_api, methods=["GET", "POST"]),
         Route("/api/logist/map", map_api),
         Route("/api/logist/stavtrack", stavtrack_api, methods=["GET", "POST"]),
         Route("/api/logist/stavtrack/check", stavtrack_check),
@@ -3829,6 +4279,13 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/mech/log", mech_log),
         Route("/api/mech/fuel", mech_fuel),
         Route("/api/mech/fuel/{fid}/photo", mech_fuel_photo),
+        Route("/api/mech/parts", mech_parts, methods=["GET", "POST"]),
+        Route("/api/mech/parts.xlsx", mech_parts_xlsx),
+        Route("/api/mech/parts/{pid:int}", mech_part_delete, methods=["DELETE"]),
+        Route("/api/mech/parts/{pid:int}/status", mech_part_status, methods=["POST"]),
+        Route("/api/mech/repairs", mech_repairs, methods=["POST"]),
+        Route("/api/mech/repairs/{rid:int}", mech_repair_delete, methods=["DELETE"]),
+        Route("/api/mech/repairs/{rid:int}/done", mech_repair_done, methods=["POST"]),
         Route("/api/mech/issues", mech_issues),
         Route("/api/mech/issues/{iid}/done", mech_issue_done, methods=["POST"]),
         Route("/api/mech/issues/{iid}/photo", mech_issue_photo),

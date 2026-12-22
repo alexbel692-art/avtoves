@@ -765,6 +765,7 @@ function renderIssueForm() {
     page('solo', el('h1', null, 'Механику'), form,
       list.length ? [el('h2', null, 'Мои заявки'), list.map((i) => el('article', { class: 'trip issue' + (i.done_at ? ' done' : '') + (i.pending ? ' pending' : ''), 'data-issue': i.id },
         el('div', { class: 'top2' }, el('span', null, i.text), el('b', { class: 'st' }, i.done_at ? '✅ Сделано' : i.pending ? 'Ждёт связи' : 'Ждёт')),
+        i.parts ? el('div', { class: 'meta parts-state' }, 'Механик: ' + i.parts) : null,
         el('div', { class: 'meta' }, i.plate + ' · ' + new Date(i.created).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
           + (i.done_at ? ' · ' + (i.done_by || 'механик') + (i.done_note ? ': ' + i.done_note : '') : ''))))] : null),
     dock(true, el('button', { class: 'main', type: 'submit', form: 'issue-form', id: 'save-issue' }, icon('wrench'), 'Отправить механику')));

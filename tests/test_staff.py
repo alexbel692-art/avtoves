@@ -754,3 +754,131 @@ def test_import_offers_device_of_deleted_vehicle(env):
     assert code == 200 and [(g["device_id"], g["plate"]) for g in got] == [(501, "М111ММ790")]
     assert call(public, "/api/logist/stavtrack/import", "POST", {"items": [{"device_id": 501, "plate": "М111ММ790"}]}, logist)[0] == 200
     assert ctx.db.vehicle("М111ММ790") and call(public, "/api/logist/stavtrack/import", token=logist)[1] == []
+
+
+def test_parts_and_repairs(env, tmp_path):
+    """Запчасти машины: нужна → заказана со сроком → пришла → установлена; ремонт со сроком; учёт, уведомления, Excel."""
+    import openpyxl
+    from datetime import date
+    from urllib.parse import quote
+    from playwright.sync_api import expect, sync_playwright
+    ctx, local, public, logist = env
+    call(public, "/api/logist/logists", "POST", {"login": "meh", "name": "Механик Пётр", "password": "parol-mehanika", "role": "mechanic"}, ctx.admin)
+    m = call(public, "/api/app/login", "POST", {"login": "meh", "password": "parol-mehanika"})[1]["token"]
+    call(public, "/api/logist/push-token", "POST", {"token": "phone-meh"}, m)
+    P = "Т100АА26"
+    day = lambda n: (date.today() + timedelta(days=n)).isoformat()  # noqa: E731
+    car = lambda: next(v for v in call(public, "/api/mech/vehicles", token=m)[1]["vehicles"] if v["plate"] == P)  # noqa: E731
+    call(public, "/api/mech/mileage", "POST", {"plate": P, "km": "121900"}, m)
+    # логист и водитель менять не могут, логист — видит
+    assert call(public, "/api/mech/parts", "POST", {"plate": P, "name": "Фильтр"}, logist)[0] == 403
+    assert call(public, "/api/mech/vehicles", token=logist)[0] == 200
+    assert "машину" in call(public, "/api/mech/parts", "POST", {"name": "Фильтр"}, m)[1]["error"]
+    # заявка водителя → запчасть по ней: водитель видит, что она заказана и когда ждать
+    drv = driver_token(public)
+    call(public, "/api/app/sync", "POST", {"ops": [{"op_id": "i", "type": "issue", "id": "iss-1", "plate": P, "text": "Скрипят тормоза",
+                                                    "at": datetime.now().isoformat()}]}, drv)
+    pid = call(public, "/api/mech/parts", "POST", {"plate": P, "name": "Колодки тормозные", "qty": "2 шт", "issue_id": "iss-1"}, m)[1]["id"]
+    state = lambda: call(public, "/api/app/me", token=drv)[1]["issues"][0]["parts"]  # noqa: E731
+    assert state() == "нужна запчасть"
+    step = lambda **b: call(public, f"/api/mech/parts/{pid}/status", "POST", b, m)  # noqa: E731
+    assert "дата" in step(status="ordered", eta="2026-13-40")[1]["error"]
+    assert step(status="ordered", eta=day(-2), supplier="Автодеталь", price="12 400")[0] == 200
+    assert car()["parts"][0]["late_days"] == 2 and state().startswith("запчасть заказана, ждём")
+    # срок прошёл — одно уведомление; перенесли срок и он снова прошёл — ещё одно
+    assert ctx.check_late_parts()[0][0] == "Запчасть задерживается" and ctx.pusher.sent[-1][0] == ("phone-meh",)
+    assert ctx.check_late_parts() == []
+    step(status="ordered", eta=day(-1))
+    assert len(ctx.check_late_parts()) == 1
+    step(status="ordered", eta=day(5))
+    # ремонт обещан раньше, чем придут запчасти, — программа это показывает
+    assert "раньше" in call(public, "/api/mech/repairs", "POST", {"plate": P, "title": "Тормоза", "eta": day(-3)}, m)[1]["error"]
+    rid = call(public, "/api/mech/repairs", "POST", {"plate": P, "title": "Тормоза", "eta": day(2)}, m)[1]["id"]
+    c = car()
+    assert c["stands"] and c["repairs"][0]["parts_later"] == day(5)
+    ref = next(v for v in call(public, "/api/logist/refs", token=logist)[1]["vehicles"] if v["plate"] == P)
+    assert ref["repair"].startswith("в ремонте до")
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        errors = []
+        page = browser.new_context(viewport={"width": 390, "height": 844}, device_scale_factor=2, locale="ru-RU").new_page()
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.add_init_script("window.Android = { notify() {}, requestPush() {}, requestLocation() {} };")
+        page.goto(APP_HTML.as_uri())
+        page.fill("#server", public)
+        page.fill("#login", "meh")
+        page.fill("#password", "parol-mehanika")
+        page.click("#enter")
+        expect(page.locator(f"button.car-row[data-plate='{P}']")).to_contain_text("В ремонте до")
+        page.click("#tab-m-parts")
+        expect(page.locator(f"article[data-repair='{rid}']")).to_contain_text("позже срока ремонта")
+        page.click("#add-part")
+        page.select_option("#part-plate", P)
+        page.fill("#part-name", "Фильтр масляный")
+        page.screenshot(path=SHOTS / "app-part-form.png")
+        page.click("#sheet-yes")
+        new = page.locator("article.part-m", has_text="Фильтр масляный")
+        expect(new).to_contain_text("Заказать")
+        new.locator("button.next").click()
+        page.fill("#ord-eta", day(1))
+        page.fill("#ord-supplier", "Магазин у базы")
+        page.fill("#ord-price", "1 500")
+        page.click("#sheet-yes")
+        expect(new).to_contain_text("завтра")
+        page.screenshot(path=SHOTS / "app-parts.png", full_page=True)
+        new.locator("button.next").click()
+        page.click("#dialog-yes")
+        expect(new).to_contain_text("Пришла")
+        new.locator("button.next").click()
+        expect(page.locator("#ins-km")).to_have_value("121900")
+        page.click("#sheet-yes")
+        expect(new).to_have_count(0)
+        # машина: запчасти, ремонт, история с суммой
+        page.click("#tab-m-cars")
+        page.click(f"button.car-row[data-plate='{P}']")
+        page.screenshot(path=SHOTS / "app-mech-car-parts.png", full_page=True)
+        page.click("#car-hist")
+        expect(page.locator("#hist-total")).to_contain_text("1\xa0500")
+        page.screenshot(path=SHOTS / "app-part-history.png", full_page=True)
+        page.locator("header button, .top button").first.click()
+        page.locator(f"article[data-repair='{rid}'] button.done").click()
+        page.fill("#fin-note", "Заменили колодки")
+        page.click("#sheet-yes")
+        expect(page.locator(f"article[data-repair='{rid}']")).to_have_count(0)
+        # кабинет механика
+        desk = browser.new_page(viewport={"width": 1366, "height": 900})
+        desk.on("pageerror", lambda e: errors.append(str(e)))
+        call(public, f"/api/mech/repairs/{rid}/done", "POST", {"undo": True}, m)
+        desk.goto(public + "/logist")
+        desk.fill("#l-login", "meh")
+        desk.fill("#l-pass", "parol-mehanika")
+        desk.click("#l-enter")
+        desk.click("nav [data-tab=parts]")
+        expect(desk.locator(f"#repairs tr[data-repair='{rid}']")).to_contain_text("сдвиньте срок")
+        expect(desk.locator("#parts-year")).to_contain_text("1\xa0500")
+        desk.click("#add-part")
+        desk.select_option("dialog select[name=plate]", P)
+        desk.fill("dialog input[name=name]", "Лампа H7")
+        desk.fill("dialog input[name=eta]", day(3))
+        desk.select_option("dialog select[name=status]", "ordered")
+        desk.click("dialog button[type=submit]")
+        expect(desk.locator("#parts tr", has_text="Лампа H7")).to_contain_text("через 3 дн")
+        desk.screenshot(path=SHOTS / "parts-cabinet.png", full_page=True)
+        desk.locator("#parts button.link").first.click()
+        expect(desk.locator("#parts-hist")).to_contain_text("Фильтр масляный")
+        browser.close()
+    assert errors == []
+    h = call(public, "/api/mech/parts?plate=" + quote(P), token=m)[1]
+    assert h["installed_n"] == 1 and h["installed_rub"] == 1500 and h["repairs"][0]["days"] == 1
+    fid = next(p for p in h["parts"] if p["status"] == "installed")["id"]
+    assert next(p for p in h["parts"] if p["id"] == fid)["installed_km"] == 121900
+    # отметили по ошибке — вернули назад, из затрат ушло
+    call(public, f"/api/mech/parts/{fid}/status", "POST", {"status": "arrived"}, m)
+    assert call(public, "/api/mech/parts?plate=" + quote(P), token=m)[1]["installed_rub"] == 0
+    import urllib.request
+    req = urllib.request.Request(public + "/api/mech/parts.xlsx", headers={"Authorization": "Bearer " + m})
+    f = tmp_path / "z.xlsx"
+    f.write_bytes(urllib.request.urlopen(req).read())
+    wb = openpyxl.load_workbook(f)
+    assert wb.sheetnames == ["Запчасти", "Ремонты", "Затраты"] and wb["Запчасти"]["B2"].value == "Колодки тормозные"

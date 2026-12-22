@@ -50,7 +50,7 @@ function staffTop(back) {
 function staffTabs(active) {
   const items = isStore()
     ? [['st-main', 'trip', 'Приход'], ['st-month', 'day', 'Месяц']]
-    : [['m-cars', 'trip', 'Машины'], ['m-fuel', 'fuel', 'Топливо'], ['st-more', 'day', 'Ещё']];
+    : [['m-cars', 'trip', 'Машины'], ['m-parts', 'wrench', 'Запчасти'], ['m-fuel', 'fuel', 'Топливо'], ['st-more', 'day', 'Ещё']];
   if (isStore()) items.push(['st-more', 'scale', 'Ещё']);
   return el('nav', { class: 'tabs', 'aria-label': 'Разделы' }, el('div', null,
     items.map(([id, ico, label]) => el('button', { id: 'tab-' + id, 'aria-current': active === id ? 'page' : null, onclick: () => { screen = id; render(); } }, icon(ico), label))));
@@ -91,9 +91,13 @@ function renderStaff() {
     screen = 'st-main';
     return storeMain();
   }
+  // список машин мог сохраниться от прошлой версии приложения или сервера — без запчастей
+  if (cache().cars) for (const v of cache().cars.vehicles) { v.parts = v.parts || []; v.repairs = v.repairs || []; v.parts_year_n = v.parts_year_n || 0; v.docs = v.docs || {}; }
   if (screen === 'm-car') return mechCar();
   if (screen === 'm-plan') return mechPlanForm();
   if (screen === 'm-fuel') return mechFuel();
+  if (screen === 'm-parts') return mechParts();
+  if (screen === 'm-hist' && staffCar) return mechHistory();
   if (screen === 'st-more') return moreScreen();
   screen = 'm-cars';
   return mechCars();
@@ -220,13 +224,27 @@ function issueCard(i, withPlate) {
     el('div', { class: 'meta' }, i.driver + ' · ' + new Date(i.created).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
       + (i.done_at ? ' · сделано' + (i.done_note ? ': ' + i.done_note : '') : '')),
     i.photo ? el('a', { class: 'meta', href: `${session.server}/api/mech/issues/${encodeURIComponent(i.id)}/photo?t=${encodeURIComponent(session.token)}`, target: '_blank' }, 'Фото') : null,
-    i.done_at ? null : el('button', { class: 'small main ok-btn', onclick: (e) => { e.stopPropagation(); done(); } }, '✅ Сделано'));
+    i.done_at ? null : el('div', { class: 'twin' }, el('button', { class: 'small quiet need-part', onclick: (e) => { e.stopPropagation(); partForm(null, { plate: i.plate, issue: i.id }); } }, 'Нужна запчасть'),
+      el('button', { class: 'small main ok-btn', onclick: (e) => { e.stopPropagation(); done(); } }, '✅ Сделано')));
+}
+// «масло 40 л, фильтр масляный» из работы ТО — отдельными строками в список «Заказать»
+function partsFromPlan(c, p) {
+  const have = new Set(c.parts.map((x) => x.name.toLowerCase()));
+  const names = p.parts.split(/[,;]\s+/).map((s) => s.trim()).filter((s) => s && !have.has(s.toLowerCase()));
+  if (!names.length) { toast('Эти запчасти уже в списке'); return; }
+  ask(`Добавить в список запчастей ${c.plate}: ${names.join('; ')}?`, 'Добавить', async () => {
+    try {
+      for (const name of names) await authed('/api/mech/parts', { method: 'POST', body: { plate: c.plate, name, note: 'к работе: ' + p.name } });
+      toast('Добавлено: ' + names.length);
+    } catch (err) { toast(err.status ? err.message : 'Нет связи с сервером'); }
+    staffSync();
+  });
 }
 
 function mechCars() {
   const r = cache().cars;
   if (!r) { show(staffTop(), page('', el('p', { class: 'hint' }, staffError || 'Загрузка…')), staffTabs('m-cars')); return; }
-  const cars = r.vehicles.filter((v) => v.kind !== 'trailer' || v.plans.length);
+  const cars = r.vehicles, papers = r.docs_soon || [];
   show(staffTop(),
     page('has-dock',
       staffError ? el('div', { class: 'error' }, staffError) : null,
@@ -235,10 +253,14 @@ function mechCars() {
         onclick: () => { staffCar = a.plate; screen = 'm-car'; render(); } },
         el('div', { class: 'top2' }, el('span', null, a.plate + ': ' + a.name), stageChip(a.stage)),
         el('div', { class: 'meta' }, (a.text.split(' — ')[1] || '')))) ] : null,
+      papers.length ? [el('h2', null, 'Документы'), papers.map((d) => el('article', { class: 'alert-m st-' + (d.left_days <= 7 ? 'bad' : 'warn'), 'data-paper': d.plate + d.kind,
+        onclick: () => { staffCar = d.plate; screen = 'm-car'; render(); } }, el('div', { class: 'top2' }, el('span', null, d.text))))] : null,
       el('h2', null, 'Машины'),
       cars.map((c) => el('button', { class: 'car-row', 'data-plate': c.plate, onclick: () => { staffCar = c.plate; screen = 'm-car'; render(); } },
-        el('div', { class: 'l' }, plate(c.plate), el('span', { class: 'km' }, c.km !== null ? fmt(c.km) + ' км' : 'пробег не известен')),
-        el('div', { class: 'r' }, c.open_issues ? el('span', { class: 'chip st-warn' }, 'заявок: ' + c.open_issues) : stageChip(c.stage), c.plans[0] && c.stage !== 'ok' ? el('small', null, c.plans[0].name + ': ' + leftText(c.plans[0])) : null)))),
+        el('div', { class: 'l' }, plate(c.plate), el('span', { class: 'km' }, c.km !== null ? fmt(c.km) + ' км' : c.kind === 'trailer' ? 'прицеп' : 'пробег не известен')),
+        el('div', { class: 'r' }, c.stands ? el('span', { class: 'chip st-bad' }, 'В ремонте' + (c.repairs[0].eta ? ' до ' + dm(c.repairs[0].eta) : ''))
+          : c.open_issues ? el('span', { class: 'chip st-warn' }, 'заявок: ' + c.open_issues) : stageChip(c.stage),
+          c.parts.length ? el('small', { class: 'n-parts' }, 'запчастей: ' + c.parts.length + (c.parts[0].late_days ? ', задержка' : '')) : null, c.plans[0] && c.stage !== 'ok' ? el('small', null, c.plans[0].name + ': ' + leftText(c.plans[0])) : null)))),
     staffTabs('m-cars'));
 }
 function mechCar() {
@@ -263,11 +285,21 @@ function mechCar() {
         el('div', { class: 's' }, el('span', null, 'Топливо за месяц: ' + fmt(c.fuel_month_l) + ' л'), el('span', null, ''))),
       el('button', { class: 'quiet', id: 'set-mileage', onclick: mileage }, 'Сверить пробег с одометром'),
       c.issues.length ? [el('h2', null, 'Заявки водителей'), c.issues.map((i) => issueCard(i, false))] : null,
+      el('h2', null, 'Ремонт'),
+      c.repairs.map((x) => repairCard(x, false)),
+      el('button', { class: 'quiet', id: 'car-repair', onclick: () => repairForm(null, { plate: c.plate }) }, 'Начать ремонт'),
+      el('h2', null, 'Запчасти'),
+      c.parts.map((p) => partCard(p, false)),
+      el('button', { class: 'quiet', id: 'car-part', onclick: () => partForm(null, { plate: c.plate }) }, 'Нужна запчасть'),
+      el('button', { class: 'quiet', id: 'car-hist', onclick: () => openHistory(c.plate) }, 'История машины: установлено за год ' + c.parts_year_n + (c.parts_year_rub ? ' на ' + rub(c.parts_year_rub) : '')),
+      Object.keys(r.doc_kinds || {}).length ? [el('h2', null, 'Документы'), Object.entries(r.doc_kinds).map(([k, t]) => { const d = c.docs[k]; return el('button', { class: 'car-row', 'data-paper': k, onclick: () => paperForm(c, k, t) },
+        el('div', { class: 'l' }, el('b', null, t), el('span', { class: 'km' }, d ? 'до ' + dm(d.until) + '.' + d.until.slice(0, 4) : 'срок не указан')),
+        el('div', { class: 'r' }, d && d.stage !== 'ok' ? el('span', { class: 'chip st-' + (d.left_days <= 7 ? 'bad' : 'warn') }, d.left_days < 0 ? 'просрочен' : `${d.left_days} дн`) : null)); })] : null,
       el('h2', null, 'Работы ТО'),
       c.plans.length ? c.plans.map((p) => el('article', { class: 'plan-m st-' + STAGES[p.stage][1], 'data-plan': p.id },
         el('div', { class: 'top2' }, el('span', null, p.name), stageChip(p.stage)),
         el('div', { class: 'meta' }, leftText(p) + (p.every_km ? ` · каждые ${fmt(p.every_km)} км` : '') + (p.every_days ? ` · каждые ${p.every_days} дн` : '')),
-        p.parts ? el('div', { class: 'meta parts' }, 'Купить: ' + p.parts) : null,
+        p.parts ? el('div', { class: 'meta parts' }, 'Купить: ' + p.parts, ' ', el('button', { class: 'small quiet to-list', onclick: () => partsFromPlan(c, p) }, 'В список запчастей')) : null,
         el('div', { class: 'twin' }, el('button', { class: 'small quiet', onclick: () => { staffPlan = p; screen = 'm-plan'; render(); } }, 'Изменить'),
           el('button', { class: 'small main', onclick: () => done(p) }, 'Выполнено'))))
         : el('p', { class: 'hint' }, 'Работы ТО не заведены. Например: замена масла каждые 15 000 км.')),
@@ -309,6 +341,178 @@ function mechPlanForm() {
   show(topBar(() => { screen = 'm-car'; render(); }),
     page('solo', el('h1', null, (p ? 'Изменить работу: ' : 'Работа ТО: ') + c.plate), form),
     dock(true, el('button', { class: 'main', type: 'submit', form: 'plan-form', id: 'save-plan' }, icon('check'), 'Сохранить')));
+}
+// ---------------- запчасти и ремонты
+const PART = { need: ['Заказать', 'bad'], ordered: ['Едет', 'warn'], arrived: ['Пришла', 'ok'], installed: ['Установлена', 'mute'] };
+const dm = (day) => (day ? day.slice(8, 10) + '.' + day.slice(5, 7) : '');
+const rub = (v) => fmt(v) + ' ₽';
+function dayLeft(day) {
+  const n = Math.round((new Date(day + 'T12:00') - new Date(localDate() + 'T12:00')) / 86400000);
+  return n < 0 ? `опоздание ${-n} дн` : n === 0 ? 'сегодня' : n === 1 ? 'завтра' : `через ${n} дн`;
+}
+// окно с несколькими полями: [{ id, label, value, type, mode, options, hint }]
+function fieldSheet(title, fields, yes, onOk, extra) {
+  const error = el('div', { class: 'error', role: 'alert' });
+  const close = () => overlay.replaceChildren();
+  const inputs = {};
+  const rows = fields.map((f) => {
+    const input = f.options
+      ? el('select', { id: f.id }, f.options.map(([v, t]) => el('option', { value: v, selected: String(v) === String(f.value ?? '') }, t)))
+      : el('input', { id: f.id, type: f.type || 'text', value: f.value ?? '', inputmode: f.mode || null, placeholder: f.hint || null, maxlength: f.max || 160, autocomplete: 'off' });
+    inputs[f.id] = input;
+    return [el('label', { for: f.id }, f.label), input];
+  });
+  const send = el('button', { class: 'main', type: 'submit', id: 'sheet-yes' }, yes);
+  overlay.replaceChildren(el('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' }, el('form', { class: 'sheet', onsubmit: async (e) => {
+    e.preventDefault();
+    if (send.disabled) return;
+    send.disabled = true;                      // двойное нажатие не создаёт вторую запись
+    const v = {};
+    for (const [k, i] of Object.entries(inputs)) v[k] = i.value.trim();
+    try { await onOk(v); close(); staffSync(); } catch (err) { error.textContent = err.status ? err.message : 'Нет связи с сервером'; send.disabled = false; }
+  } }, el('p', null, el('b', null, title)), rows, error,
+  el('div', { class: 'twin' }, el('button', { class: 'quiet', type: 'button', onclick: close }, 'Отмена'), send),
+  extra ? el('button', { class: 'quiet danger', type: 'button', id: 'sheet-extra', onclick: extra[1] }, extra[0]) : null)));
+}
+const post = (path, body) => authed(path, { method: 'POST', body });
+function paperForm(c, kind, title) {
+  const d = c.docs[kind];
+  fieldSheet(`${c.plate}: ${title}`, [{ id: 'paper-until', label: 'Действует до', type: 'date', value: d ? d.until : '' },
+    { id: 'paper-note', label: 'Номер или комментарий', value: d ? d.note : '', max: 120 }], 'Сохранить', async (v) => {
+    await post('/api/logist/docs', { plate: c.plate, kind, until: v['paper-until'], note: v['paper-note'] });
+    toast(v['paper-until'] ? 'Срок сохранён' : 'Срок убран');
+  });
+}
+function carOptions() {
+  return [['', 'Выберите машину']].concat(cache().cars.vehicles.map((v) => [v.plate, v.plate + (v.kind === 'trailer' ? ' (прицеп)' : v.model ? ' · ' + v.model : '')]));
+}
+// p — запчасть, которую меняем; opt — { plate, issue, name } для новой
+function partForm(p, opt) {
+  const o = opt || {};
+  const known = p ? p.plate : o.plate;
+  fieldSheet(p ? 'Запчасть: ' + p.plate : 'Нужна запчасть' + (known ? ': ' + known : ''), [
+    known ? null : { id: 'part-plate', label: 'Машина', options: carOptions() },
+    { id: 'part-name', label: 'Что нужно', value: p ? p.name : o.name, hint: 'Например: колодки тормозные передние' },
+    { id: 'part-qty', label: 'Сколько', value: p ? p.qty : '', hint: '2 шт', max: 40 },
+    { id: 'part-article', label: 'Номер детали, если знаете', value: p ? p.article : '', max: 80 },
+    p ? { id: 'part-supplier', label: 'Поставщик', value: p.supplier, max: 120 } : null,
+    p ? { id: 'part-price', label: 'Цена за всё, ₽', value: p.price, mode: 'decimal' } : null,
+    p ? { id: 'part-eta', label: 'Когда привезут, примерно', type: 'date', value: p.eta } : null,
+    { id: 'part-note', label: 'Комментарий, если нужен', value: p ? p.note : '', max: 300 },
+  ].filter(Boolean), p ? 'Сохранить' : 'Добавить', async (v) => {
+    await post('/api/mech/parts', { id: p ? p.id : undefined, plate: known || v['part-plate'], issue_id: o.issue, name: v['part-name'], qty: v['part-qty'],
+      article: v['part-article'], supplier: v['part-supplier'], price: v['part-price'], eta: v['part-eta'], note: v['part-note'] });
+    toast(p ? 'Сохранено' : 'Добавлено в список «Заказать»');
+  }, p ? ['Удалить запчасть', () => ask(`Удалить «${p.name}» у ${p.plate}?`, 'Удалить', async () => {
+    try { await authed('/api/mech/parts/' + p.id, { method: 'DELETE' }); toast('Удалено'); staffSync(); } catch (err) { toast(err.message || 'Нет связи'); }
+  })] : null);
+}
+function partNext(p) {
+  const go = (body) => post(`/api/mech/parts/${p.id}/status`, body);
+  if (p.status === 'need') {
+    fieldSheet(`Заказана: ${p.name}`, [{ id: 'ord-eta', label: 'Когда привезут, примерно', type: 'date', value: p.eta },
+      { id: 'ord-supplier', label: 'У кого заказали', value: p.supplier, max: 120 }, { id: 'ord-price', label: 'Цена за всё, ₽ (если известна)', value: p.price, mode: 'decimal' }],
+    'Заказана', async (v) => { await go({ status: 'ordered', eta: v['ord-eta'], supplier: v['ord-supplier'], price: v['ord-price'] }); toast('Заказана: ' + p.name); });
+  } else if (p.status === 'ordered') {
+    ask(`${p.plate}: «${p.name}» пришла?`, 'Пришла', async () => {
+      try { await go({ status: 'arrived' }); toast('Пришла: ' + p.name); staffSync(); } catch (err) { toast(err.message || 'Нет связи'); }
+    });
+  } else {
+    const car = cache().cars.vehicles.find((v) => v.plate === p.plate);
+    fieldSheet(`Установлена: ${p.name}`, [{ id: 'ins-km', label: 'Пробег, км', value: car ? car.km : '', mode: 'numeric' },
+      { id: 'ins-price', label: 'Цена за всё, ₽ (если известна)', value: p.price, mode: 'decimal' }], 'Установлена', async (v) => {
+      await go({ status: 'installed', km: v['ins-km'], price: v['ins-price'] }); toast('Записано в историю ' + p.plate);
+    });
+  }
+}
+function partCard(p, withPlate) {
+  const late = p.late_days > 0;
+  return el('article', { class: 'plan-m part-m st-' + (late ? 'bad' : PART[p.status][1]), 'data-part': p.id },
+    el('div', { class: 'top2' }, el('span', null, p.name + (p.qty ? ', ' + p.qty : '')), el('span', { class: 'chip st-' + (late ? 'bad' : PART[p.status][1]) }, late ? 'Задержка' : PART[p.status][0])),
+    withPlate ? el('div', { class: 'meta parts' }, el('b', null, p.plate)) : null,
+    p.status === 'ordered' ? el('div', { class: 'meta parts' }, p.eta ? `Привезут ${dm(p.eta)} — ${dayLeft(p.eta)}` : 'Срок доставки не указан') : null,
+    [p.article && '№ ' + p.article, p.supplier, p.price !== null && rub(p.price)].filter(Boolean).length
+      ? el('div', { class: 'meta' }, [p.article && '№ ' + p.article, p.supplier, p.price !== null && rub(p.price)].filter(Boolean).join(' · ')) : null,
+    p.note ? el('div', { class: 'meta' }, p.note) : null,
+    el('div', { class: 'twin' }, el('button', { class: 'small quiet', onclick: () => partForm(p) }, late ? 'Новый срок' : 'Изменить'),
+      el('button', { class: 'small main next', onclick: () => partNext(p) }, { need: 'Заказал', ordered: 'Пришла', arrived: 'Установил' }[p.status])));
+}
+function repairForm(r, opt) {
+  const o = opt || {};
+  const known = r ? r.plate : o.plate;
+  fieldSheet((r ? 'Ремонт: ' : 'Начать ремонт') + (r ? r.plate : known ? ': ' + known : ''), [
+    known ? null : { id: 'rep-plate', label: 'Машина', options: carOptions() },
+    { id: 'rep-title', label: 'Что ремонтируем', value: r ? r.title : o.title, hint: 'Например: замена сцепления', max: 200 },
+    { id: 'rep-started', label: 'Начало', type: 'date', value: r ? r.started : localDate() },
+    { id: 'rep-eta', label: 'Когда будет готова, примерно', type: 'date', value: r ? r.eta : '' },
+    { id: 'rep-stands', label: 'Машина на это время', value: r && !r.stands ? '0' : '1', options: [['1', 'стоит, ездить нельзя'], ['0', 'пока ездит']] },
+    { id: 'rep-note', label: 'Комментарий, если нужен', value: r ? r.note : '', max: 300 },
+  ].filter(Boolean), r ? 'Сохранить' : 'Начать ремонт', async (v) => {
+    await post('/api/mech/repairs', { id: r ? r.id : undefined, plate: known || v['rep-plate'], title: v['rep-title'], started: v['rep-started'], eta: v['rep-eta'],
+      stands: v['rep-stands'], note: v['rep-note'] });
+    toast(r ? 'Сохранено' : 'Ремонт записан, логист видит срок');
+  }, r ? ['Удалить ремонт', () => ask(`Удалить ремонт «${r.title}»?`, 'Удалить', async () => {
+    try { await authed('/api/mech/repairs/' + r.id, { method: 'DELETE' }); toast('Удалено'); staffSync(); } catch (err) { toast(err.message || 'Нет связи'); }
+  })] : null);
+}
+function repairCard(r, withPlate) {
+  const late = r.late_days > 0;
+  const car = cache().cars.vehicles.find((v) => v.plate === r.plate);
+  return el('article', { class: 'plan-m repair-m st-' + (late || r.stands ? 'bad' : 'warn'), 'data-repair': r.id },
+    el('div', { class: 'top2' }, el('span', null, (withPlate ? r.plate + ': ' : '') + r.title), el('span', { class: 'chip st-' + (r.stands ? 'bad' : 'warn') }, r.stands ? 'Стоит' : 'Ездит')),
+    el('div', { class: 'meta parts' }, r.eta ? `Готова примерно ${dm(r.eta)} — ${dayLeft(r.eta)}` : 'Срок ремонта не указан'),
+    el('div', { class: 'meta' }, 'в ремонте с ' + dm(r.started) + (r.note ? ' · ' + r.note : '')),
+    r.parts_later ? el('div', { class: 'meta late' }, `Запчасти придут ${dm(r.parts_later)}, позже срока ремонта — сдвиньте срок`) : null,
+    el('div', { class: 'twin' }, el('button', { class: 'small quiet', onclick: () => repairForm(r) }, 'Изменить срок'),
+      el('button', { class: 'small main done', onclick: () => fieldSheet(`${r.plate}: ремонт закончен`, [{ id: 'fin-note', label: 'Что сделали', value: '', max: 300 },
+        { id: 'fin-km', label: 'Пробег, км', value: car ? car.km : '', mode: 'numeric' }], 'Готова', async (v) => {
+        await post(`/api/mech/repairs/${r.id}/done`, { note: v['fin-note'], km: v['fin-km'] }); toast(r.plate + ' готова');
+      }) }, 'Готова')));
+}
+function mechParts() {
+  const r = cache().cars;
+  if (!r) { show(staffTop(), page('', el('p', { class: 'hint' }, staffError || 'Загрузка…')), staffTabs('m-parts')); return; }
+  const all = r.vehicles.flatMap((v) => v.parts || []), repairs = r.vehicles.flatMap((v) => v.repairs || []);
+  const block = (title, list) => (list.length ? [el('h2', null, `${title}: ${list.length}`), list.map((p) => partCard(p, true))] : null);
+  show(staffTop(), page('has-dock',
+    el('h1', null, 'Запчасти и ремонт'),
+    repairs.length ? [el('h2', null, `В ремонте: ${repairs.length}`), repairs.map((x) => repairCard(x, true))] : null,
+    block('Задерживаются', all.filter((p) => p.late_days > 0)),
+    block('Пришли, можно ставить', all.filter((p) => p.status === 'arrived')),
+    block('Нужно заказать', all.filter((p) => p.status === 'need')),
+    block('Едут', all.filter((p) => p.status === 'ordered' && !p.late_days).sort((a, b) => ((a.eta || '9') < (b.eta || '9') ? -1 : 1))),
+    !all.length && !repairs.length ? el('p', { class: 'hint' }, 'Список пуст. Добавьте запчасть: программа проведёт её от заказа до установки и запомнит в истории машины.') : null),
+  dock(false, el('div', { class: 'twin' }, el('button', { class: 'quiet', id: 'add-repair', onclick: () => repairForm() }, 'Начать ремонт'),
+    el('button', { class: 'main', id: 'add-part', onclick: () => partForm() }, 'Нужна запчасть'))),
+  staffTabs('m-parts'));
+}
+// учёт по машине: что ставили, когда, на каком пробеге, сколько стоило и сколько дней стояла
+let staffHist = null;
+async function openHistory(plateNo) {
+  staffHist = null;
+  screen = 'm-hist';
+  render();
+  try { staffHist = await authed('/api/mech/parts?plate=' + encodeURIComponent(plateNo)); } catch (err) { staffHist = { error: err.status ? err.message : 'Нет связи с сервером' }; }
+  if (screen === 'm-hist') render();
+}
+function mechHistory() {
+  const h = staffHist;
+  const d = (s) => dm(s) + '.' + s.slice(2, 4);
+  const done = h && h.parts ? h.parts.filter((p) => p.status === 'installed') : [];
+  show(topBar(() => { screen = 'm-car'; render(); }), page('solo', el('h1', null, 'История: ' + staffCar),
+    !h ? el('p', { class: 'hint' }, 'Загрузка…') : h.error ? el('div', { class: 'error' }, h.error) : [
+      el('section', { class: 'tank', id: 'hist-total' }, el('div', { class: 'k' }, 'Потрачено на запчасти'), el('div', { class: 'v' }, fmt(h.installed_rub), el('small', null, '₽')),
+        el('div', { class: 's' }, el('span', null, 'установлено: ' + h.installed_n), el('span', null, 'простой в ремонте: ' + h.stood_days + ' дн'))),
+      el('h2', null, 'Установленные запчасти'),
+      done.length ? done.map((p) => el('article', { class: 'trip' }, el('div', { class: 'top2' }, el('span', null, p.name + (p.qty ? ', ' + p.qty : '')), el('b', null, p.price !== null ? rub(p.price) : '')),
+        el('div', { class: 'meta' }, [d(p.installed_at), p.installed_km !== null && fmt(p.installed_km) + ' км', p.article && '№ ' + p.article, p.supplier].filter(Boolean).join(' · ')),
+        el('button', { class: 'small quiet', onclick: () => ask(`Вернуть «${p.name}» в «Пришла»?`, 'Вернуть', async () => {
+          try { await post(`/api/mech/parts/${p.id}/status`, { status: 'arrived' }); staffSync(); openHistory(staffCar); } catch (err) { toast(err.message || 'Нет связи'); }
+        }) }, 'Отметил по ошибке'))) : el('p', { class: 'hint' }, 'Пока ничего не ставили.'),
+      el('h2', null, 'Ремонты'),
+      h.repairs.length ? h.repairs.map((r) => el('article', { class: 'trip' }, el('div', { class: 'top2' }, el('span', null, r.title), el('b', null, r.days + ' дн')),
+        el('div', { class: 'meta' }, d(r.started) + (r.done_at ? ' – ' + d(r.done_at) : ' – сейчас') + (r.done_km !== null ? ' · ' + fmt(r.done_km) + ' км' : '') + (r.done_note ? ' · ' + r.done_note : ''))))
+        : el('p', { class: 'hint' }, 'Ремонтов не было.')]));
 }
 function mechFuel() {
   const r = cache().fuel;

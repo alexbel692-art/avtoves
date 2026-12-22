@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
+from . import care, parts
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS fuel_fills (
     id         TEXT PRIMARY KEY,              -- код с телефона: повторная отправка не задваивает
@@ -172,6 +174,9 @@ def vehicles(db, today: date | None = None) -> list[dict]:
     for p in db.q("SELECT * FROM service_plans WHERE active=1 ORDER BY id"):
         plans.setdefault(p["plate"], []).append(p)
     out = []
+    shop = parts.by_car(db, today)
+    papers = {v["plate"]: v["docs"] for v in care.docs(db, today)}
+    nothing = {"parts": [], "repairs": [], "parts_year_rub": 0.0, "parts_year_n": 0, "parts_eta": None}
     for v in db.vehicles():
         if v.get("blocked"):
             continue
@@ -183,14 +188,16 @@ def vehicles(db, today: date | None = None) -> list[dict]:
         rows.sort(key=lambda r: (STAGE_ORDER[r["stage"]], r["left_km"] if r["left_km"] is not None else 10**9))
         f = fuel.get(v["plate"]) or {}
         iss = issues.get(v["plate"], [])
-        out.append({"issues": iss, "open_issues": sum(1 for i in iss if not i["done_at"]), "plate": v["plate"], "model": v.get("model") or "", "kind": v.get("kind") or "",
+        work = shop.get(v["plate"], nothing)
+        out.append({**work, "docs": papers.get(v["plate"], {}), "stands": any(r["stands"] for r in work["repairs"]), "issues": iss, "open_issues": sum(1 for i in iss if not i["done_at"]), "plate": v["plate"], "model": v.get("model") or "", "kind": v.get("kind") or "",
                     "km": km["km"], "km_src": km["src"], "km_at": km["at"], "plans": rows,
                     "stage": rows[0]["stage"] if rows else "none",
                     "fuel_month_l": round(f.get("l") or 0, 1), "fuel_month_rub": round(f.get("rub") or 0, 2),
                     "fuel_month_n": f.get("n") or 0})
     order = {**STAGE_ORDER, "none": 4}
-    # машина с открытой заявкой водителя — сразу за «Пора ТО»
-    out.sort(key=lambda v: (v["kind"] == "trailer", min(order[v["stage"]], 1 if v["open_issues"] else 9), v["plate"]))
+    # машина стоит в ремонте — первой; с открытой заявкой водителя — сразу за «Пора ТО»
+    out.sort(key=lambda v: (v["kind"] == "trailer", min(order[v["stage"]], 1 if v["open_issues"] else 9, -1 if v["stands"] else 9),
+                            v["plate"]))
     return out
 
 
