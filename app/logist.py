@@ -778,6 +778,21 @@ def build_routes(ctx, public: bool) -> list[Route]:
         return {"start": leg["start"], "out_l": leg["out_l"], "driver_l": leg["driver_l"], "left_l": leg["left_l"],
                 "refuel_l": leg["refuel_l"]}
 
+    def road_now(plate: str, now: datetime | None = None) -> dict | None:
+        """То же для экранов логиста, но только пока смена идёт. Водитель закрыл день — остаток по весам больше не показываем.
+        Забыл закрыть — он пропадает на следующий день (если с выезда прошло больше 12 часов: ночной рейс не теряем)."""
+        road = road_info(plate)
+        if not road:
+            return None
+        now, start = now or datetime.now(), road["start"]
+        if start[:10] < now.strftime("%Y-%m-%d") and start < (now - timedelta(hours=12)).isoformat(timespec="seconds"):
+            return None
+        closed = db.q("SELECT 1 FROM assign_log WHERE plate=? AND end_reason='водитель закрыл день' AND ended_at>=? LIMIT 1", (plate, start)) \
+            or db.q("SELECT 1 FROM trips t JOIN weighings w ON w.id=t.w2_id JOIN drivers d ON d.id=w.driver_id "
+                    "WHERE t.plate=? AND t.w2_ts=? AND d.as_by='день закрыт' AND d.as_at>=? LIMIT 1", (plate, start, start))
+        return None if closed else road
+    ctx.road_now = road_now
+
     tank_cache: dict[tuple, tuple[float, dict | None]] = {}
 
     def local_time(when) -> str | None:
@@ -2328,7 +2343,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 use = {}
                 tractor = ""
                 live = await tank_state(v["plate"], "")
-            road = road_info(tractor or v["plate"])
+            road = road_now(tractor or v["plate"])
             known = live.get("pct") is not None
             return {"plate": v["plate"], "kind": v.get("kind") or "", "model": v.get("model") or "", "tank_l": v.get("tank_l"),
                     "tractor": tractor, "driver": ", ".join(on_car.get(v["plate"], [])),
@@ -3007,7 +3022,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         for d in db.q("SELECT * FROM drivers WHERE active=1 AND login<>'' ORDER BY name"):
             plate, trailer = combo_of(d)
             tank = stv.tanks(plate, trailer)
-            road = road_info(plate)
+            road = road_now(plate)
             drivers.append({"id": d["id"], "name": d["name"], "plate": plate, "trailer": trailer, "color": driver_color(d),
                             "assigned": assigned_of(d),
                             "tank_l": tank.get("прицеп") or tank.get("машина"),
@@ -3310,9 +3325,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
                     tdev = stv.device_for(trailer)
                     if tdev and tdev["id"] != dev["id"]:
                         trailer_sensors = stv.readings(tdev["id"], all_pos.get(tdev["id"]))
-                c = lcfg()
-                road = legs(db, density(), c["tolerance_pct"], c["tolerance_l"], plate=v["plate"])
-                road = road[0] if road and road[0]["status"] == "open" else None
+                road = road_now(v["plate"])
                 vehicles.append({
                     "plate": v["plate"], "device": dev["name"], "device_id": dev["id"],
                     "lat": pos["latitude"], "lon": pos["longitude"], "gps_valid": pos.get("valid"),

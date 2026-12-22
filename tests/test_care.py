@@ -215,7 +215,7 @@ def test_care_in_browser(env):
     ctx, local, public, logist = env
     drv, now = driver_token(public), datetime.now()
     weigh(ctx, public, drv, "arrival", 14000, now - timedelta(minutes=50))
-    unload(public, drv, "b1", 4000, now - timedelta(minutes=30))
+    unload(public, drv, "b1", 4000, now)
     call(public, "/api/logist/orders", "POST", {"client_id": 1, "driver_id": 1, "liters": 3000, "day": iso(0)}, logist)
     ctx.db.x("UPDATE orders SET day=?", (iso(-1),))
     call(public, "/api/logist/orders", "POST", {"client_id": 1, "driver_id": 1, "liters": 9000, "day": iso(1)}, logist)
@@ -309,3 +309,29 @@ def test_care_in_browser(env):
         m.screenshot(path=SHOTS / "care-app-docs.png", full_page=True)
         browser.close()
     assert errors == []
+
+
+def test_scale_gas_disappears_after_day_close(env):
+    """Газовозы: «по весам» видно, пока смена идёт; после «Закрыть день» или на следующий день — нет."""
+    ctx, local, public, logist = env
+    drv, now = driver_token(public), datetime.now()
+    call(public, "/api/logist/drivers/1/vehicle", "POST", {"plate": P, "trailer": T1}, logist)
+    ctx.db.x("UPDATE drivers SET as_at=?", ((now - timedelta(minutes=5)).isoformat(timespec="milliseconds"),))
+    at = now - timedelta(minutes=2)
+    weigh(ctx, public, drv, "arrival", 15000, at - timedelta(minutes=1))
+    weigh(ctx, public, drv, "departure", 25800, at)
+    card = lambda: next(t for t in call(public, "/api/logist/fleet-gas", token=logist)[1]["trucks"] if t["plate"] == T1)["scale_l"]  # noqa: E731
+    assert card() == 20000
+    # забыл закрыть: утренний выезд пропадает на следующий день, ночной рейс — нет
+    day = datetime.combine(date.today(), datetime.min.time())
+    start = lambda h: ctx.db.x("UPDATE trips SET w2_ts=?", ((day + timedelta(hours=h)).isoformat(timespec="seconds"),))  # noqa: E731
+    start(8)
+    assert ctx.road_now(P, day + timedelta(hours=23)) and not ctx.road_now(P, day + timedelta(hours=25))
+    start(22)
+    assert ctx.road_now(P, day + timedelta(hours=30)) and not ctx.road_now(P, day + timedelta(hours=35))
+    ctx.db.x("UPDATE trips SET w2_ts=?", (at.isoformat(timespec="seconds"),))
+    assert card() == 20000
+    assert call(public, "/api/app/sync", "POST", {"ops": [{"op_id": "c1", "type": "day_close", "at": datetime.now().astimezone().isoformat()}]}, drv)[1]["results"][0]["ok"]
+    assert card() is None
+    # сверка с весами и взвешивания остаются
+    assert call(public, "/api/logist/legs", token=logist)[1][0]["left_l"] == 20000
