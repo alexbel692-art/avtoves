@@ -882,7 +882,7 @@ def test_fuel_sensor_from_stavtrack_corrects_reconciliation(env):
     trip = ctx.db.q("SELECT * FROM trips WHERE plate='Т100АА26' ORDER BY id DESC LIMIT 1")[0]
     for _ in range(100):                     # газ досчитывается, когда придёт ДУТ
         trip = ctx.db.trip(trip["id"])
-        if trip["fuel1_l"] is not None:
+        if trip["fuel1_l"] == 250:           # до ответа датчика стоит показание соседнего взвешивания
             break
         time.sleep(0.02)
     assert (trip["tare_fuel_l"], trip["fuel1_l"], trip["gas_in"]) == (200.0, 250.0, 1958.0)
@@ -1768,7 +1768,7 @@ def test_gas_by_vehicle_ledger(env):
         ("refuel", 1000, None, 21000), ("unload", -6000, None, 15000), ("arrival", None, 14900, 14900)]
     assert r["rows"][-1]["diff_l"] == -100
     assert r["totals"] == {"opening_l": None, "closing_l": 14900, "loaded_l": 25000, "refueled_l": 1000,
-                           "unloaded_l": 11000, "through_l": 26000, "diff_l": -100}
+                           "unloaded_l": 11000, "returned_l": 0, "through_l": 26000, "diff_l": -100}
     assert call(public, "/api/logist/vehicle-gas" + q, token=token)[0] == 401
     with sync_playwright() as pw:
         browser = pw.chromium.launch()
@@ -1943,7 +1943,7 @@ def test_stock_cabinet_balances_and_movement(env):
         page.fill("#l-pass", "parol-ostatkov")
         page.click("#l-enter")
         expect(page.locator("aside .brand small")).to_have_text("Кабинет остатков и движения")
-        expect(page.locator("nav button[data-tab]")).to_have_text(["Остатки на базах", "Отчёт за месяц, т", "Газ по машинам", "Отчёт за день", "Топливо по машинам", "Мой пароль"])
+        expect(page.locator("nav button[data-tab]")).to_have_text(["Остатки на базах", "Баланс газа", "Отчёт за месяц, т", "Газ по машинам", "Отчёт за день", "Топливо по машинам", "Мой пароль"])
         expect(page.locator("#base-receipt")).to_have_count(0)
         page.click("#base-all")
         expect(page.locator("#base-month")).to_have_text("всё время")

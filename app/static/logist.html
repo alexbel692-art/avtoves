@@ -712,6 +712,10 @@ html:not(.dark) .tank-card.total { background:#eaf2ff; }
   .kpi .s { font-size:12px; }
   aside .who { flex-wrap:wrap; }
 }
+.truck-card .over { color: var(--bad, #ff6b7a); font-weight: 700; }
+.bal-list { list-style: none; margin: 0; padding: 0; }
+.bal-list li { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.bal-list li:first-child { border-top: 0; }
 </style>
 </head>
 <body>
@@ -871,7 +875,7 @@ async function render() {
     // Администратор — отдельный пользователь: только пользователи и подключения. У логиста и менеджера их нет.
     const stockRole = me.role === 'stock';
     const groups = stockRole
-      ? [['', [['bases', 'Остатки на базах'], ['monthrep', 'Отчёт за месяц, т'], ['gascar', 'Газ по машинам'], ['dayrep', 'Отчёт за день'], ['fuel', 'Топливо по машинам']]], ['Настройки', [['logists', 'Мой пароль']]]]
+      ? [['', [['bases', 'Остатки на базах'], ['balance', 'Баланс газа'], ['monthrep', 'Отчёт за месяц, т'], ['gascar', 'Газ по машинам'], ['dayrep', 'Отчёт за день'], ['fuel', 'Топливо по машинам']]], ['Настройки', [['logists', 'Мой пароль']]]]
       : me.role === 'storekeeper'
       ? [['', [['bases', 'Приход и остатки'], ['monthrep', 'Отчёт за месяц, т']]], ['Настройки', [['logists', 'Мой пароль']]]]
       : me.role === 'mechanic'
@@ -883,7 +887,7 @@ async function render() {
       : manager
         ? [['', [['home', 'Сводка'], ['notices', badge], ['report', 'Выгрузки']]], ['Настройки', [['logists', 'Мой пароль']]]]
         : [['Работа', [['today', 'Сегодня'], ['dispatch', 'Диспетчерская'], ['requests', 'Заявки amoCRM'], ['orders', 'Заказы'], ['notices', badge], ['map', 'Карта']]],
-          ['Газ', [['bases', 'Базы и остатки'], ['monthrep', 'Базы за месяц, т'], ['gascar', 'Газ по машинам'], ['refuels', 'Дозаправки газом'], ['weighings', 'Взвешивания'], ['legs', 'Сверка с весами']]],
+          ['Газ', [['bases', 'Базы и остатки'], ['balance', 'Баланс газа'], ['monthrep', 'Базы за месяц, т'], ['gascar', 'Газ по машинам'], ['refuels', 'Дозаправки газом'], ['weighings', 'Взвешивания'], ['legs', 'Сверка с весами']]],
           ['Машины', [['parts', 'Ремонт и запчасти'], ['docs', 'Документы машин'], ['fuel', 'Топливо по машинам'], ['assignments', 'История назначений']]],
           ['Отчёты', [['home', 'Сводка'], ['dayrep', 'Отчёт за день'], ['report', 'Выгрузки'], ['audit', 'Журнал изменений']]],
           ['Настройки', [['logists', 'Мой пароль']]]];      // раздел «Клиенты» пока скрыт
@@ -923,7 +927,7 @@ async function render() {
           el('span', { class: 'nm' }, el('b', null, me.name || me.login),
             el('button', { id: 'logout', onclick: logout }, 'Выйти (' + me.login + ')')),
           el('button', { class: 'out', 'aria-label': 'Выйти', title: 'Выйти', onclick: logout }, navIcon('logout', 'bi')))));
-    const body = await ({ home: renderHome, notices: renderNotices, map: renderMap, orders: renderOrders, requests: renderRequests, bases: renderBases, gascar: renderGasCar, today: renderToday, dispatch: renderDispatch, search: renderSearch, refuels: renderRefuels, amocrm: renderAmo, report: renderReport, legs: renderLegs, weighings: renderWeighings, clients: renderClients, drivers: renderDrivers, logists: renderLogists, stavtrack: renderStavtrack, routing: renderRouting, driverapp: renderDriverApp, assignments: renderAssignments, dayrep: renderDayRep, monthrep: renderMonthRep, garage: renderGarage, parts: renderParts, fuel: renderFuel, docs: renderDocs, audit: renderAudit, backups: renderBackups })[tab]();
+    const body = await ({ home: renderHome, notices: renderNotices, map: renderMap, orders: renderOrders, requests: renderRequests, bases: renderBases, gascar: renderGasCar, balance: renderBalance, today: renderToday, dispatch: renderDispatch, search: renderSearch, refuels: renderRefuels, amocrm: renderAmo, report: renderReport, legs: renderLegs, weighings: renderWeighings, clients: renderClients, drivers: renderDrivers, logists: renderLogists, stavtrack: renderStavtrack, routing: renderRouting, driverapp: renderDriverApp, assignments: renderAssignments, dayrep: renderDayRep, monthrep: renderMonthRep, garage: renderGarage, parts: renderParts, fuel: renderFuel, docs: renderDocs, audit: renderAudit, backups: renderBackups })[tab]();
     if (run !== renderCount) return;
     view.className = 'app';
     // шапка с картинкой: заголовок и пояснение страницы поверх
@@ -1266,6 +1270,7 @@ async function renderNotices() {
         el('tbody', null, data.overdue_orders.map((o) => el('tr', { 'data-overdue': o.id }, el('td', null, ruDay(o.day)), el('td', null, el('b', null, o.client), o.address ? el('small', { style: 'display:block' }, o.address) : null),
           el('td', { class: 'num' }, fmt(o.liters)), el('td', null, o.driver),
           el('td', null, el('div', { class: 'actions' }, o.amo ? el('small', null, 'Дату меняйте в amoCRM') : el('button', { class: 'primary', onclick: act(`/api/logist/orders/${o.id}/today`) }, 'На сегодня'),
+            el('button', { onclick: () => closeOrder(o) }, 'Отвезли'),
             el('button', { onclick: () => confirmBox(`Отменить заказ: ${o.client}, ${fmt(o.liters)} л за ${ruDay(o.day)}?`, 'Отменить заказ', () => api(`/api/logist/orders/${o.id}/cancel`, 'POST')) }, 'Отменить заказ')))))))))  : null,
     data.failed_orders.length ? sect('failed-orders', 'xc', 'Водитель не выполнил заказ', null,
       el('div', { class: 'scroll' }, el('table', null,
@@ -1489,6 +1494,7 @@ function clipArt() {
 
 // ----- иконки меню (контур, 24×24)
 const NAV_ICONS = {
+  balance: 'M4 7h16M4 12h16M4 17h10M17 15v5M14.5 17.5h5',
   today: 'M3 11.5 12 4l9 7.5M5.5 10v10h13V10', dispatch: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.3 3.3 0 0 1 0 6.4M18 14a5.8 5.8 0 0 1 3.5 6',
   requests: 'M4 5h16v14H4zM4 10h16M9 14h6', notices: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0',
   bases: 'M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3',
@@ -1596,12 +1602,12 @@ function tankSvg(pct, label, emptyText) {
   return svgEl;
 }
 // газовоз целиком: кабина, рама, колёса и цистерна, налитая газом на pct %; kind 'trailer' — тягач с полуприцепом
-function truckSvg(pct, kind, emptyText) {
+function truckSvg(pct, kind, emptyText, over) {
   const NS = 'http://www.w3.org/2000/svg';
   const id = 'tr' + Math.random().toString(36).slice(2, 8);
   const known = pct !== null && pct !== undefined;
   const p = known ? Math.max(0, Math.min(100, pct)) : 0;
-  const c = LEVEL(known ? pct : null);
+  const c = over ? '#ff4d5e' : LEVEL(known ? pct : null);
   const mk = (tag, attrs, kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v); (kids || []).forEach((k) => n.append(k)); return n; };
   const stop = (o, col, op) => mk('stop', { offset: o, 'stop-color': col, 'stop-opacity': op === undefined ? 1 : op });
   const semi = kind === 'trailer';
@@ -2503,12 +2509,12 @@ async function renderBases() {
   const move = (kind, baseId) => {
     const fields = [
       { name: 'base_id', label: 'База', value: baseId || (active[0] || {}).id || '', options: active.map((b) => ({ value: b.id, label: b.name })) },
-      { name: 'amount', label: { receipt: 'Сколько пришло', count: 'Остаток по замеру', loading: 'Сколько залили в машину', adjust: 'Поправка (со знаком минус — убрать)' }[kind], inputmode: 'decimal' },
+      { name: 'amount', label: { receipt: 'Сколько пришло', count: 'Остаток по замеру', loading: 'Сколько залили в машину', return: 'Сколько слили с машины на базу', adjust: 'Поправка (со знаком минус — убрать)' }[kind], inputmode: 'decimal' },
       // приход на базу и отгрузка в газовоз — в тоннах
       { name: 'unit', label: 'Единицы', value: 't', options: [{ value: 't', label: 'тонны' }, { value: 'kg', label: 'килограммы' }, { value: 'l', label: 'литры' }] },
       { name: 'ts', label: 'Дата и время', type: 'datetime-local', value: nowLocal },
     ];
-    if (kind === 'loading') fields.push({ name: 'plate', label: 'Машина (госномер)', maxlength: 20 });
+    if (kind === 'loading' || kind === 'return') fields.push({ name: 'plate', label: 'Машина (госномер)', maxlength: 20 });
     if (kind === 'receipt') fields.push({ name: 'doc', label: 'Номер накладной', maxlength: 60 }, { name: 'photo', label: 'Фото накладной', type: 'photo' });
     fields.push({ name: 'comment', label: 'Комментарий', maxlength: 200 });
     form(r.kinds[kind], fields, 'Записать', (v) => api('/api/logist/bases/moves', 'POST', { ...v, kind, base_id: Number(v.base_id) }));
@@ -2517,8 +2523,10 @@ async function renderBases() {
     { name: 'scale', label: 'Весы АвтоВес стоят на базе', value: scaleBase ? scaleBase.id : '', options: [{ value: '', label: 'Не выбрано' }].concat(active.map((b) => ({ value: b.id, label: b.name }))) },
     ...active.map((b) => ({ name: 'cap_' + b.id, label: `Ёмкости на базе ${b.name}: объём каждой, л, через запятую`, value: b.tanks || (b.capacity_l ? String(Math.round(b.capacity_l)) : ''), inputmode: 'decimal' })),
     ...active.map((b) => ({ name: 'low_' + b.id, label: `${b.name}: предупредить, если осталось меньше, т (пусто — 15 % объёма)`, value: b.low_t ?? '', inputmode: 'decimal' })),
+    { name: 'max_pct', label: 'До скольких процентов можно заливать цистерну газовоза', value: String(fleet.max_pct || 85), inputmode: 'decimal' },
     { name: 'add', label: 'Добавить базу (название, если нужно)', maxlength: 60 },
   ], 'Сохранить', async (v) => {
+    if (v.max_pct.trim() !== String(fleet.max_pct || 85)) await api('/api/logist/gas-limit', 'POST', { pct: v.max_pct });
     for (const b of active) {
       const cap = (v['cap_' + b.id] || '').trim();
       const was = b.tanks || (b.capacity_l ? String(Math.round(b.capacity_l)) : '');
@@ -2568,6 +2576,7 @@ async function renderBases() {
       icoBtn('base-receipt', 'plus', 'Приход по накладной', () => move('receipt'), true),
       icoBtn('base-count', 'gauge', 'Остаток по замеру', () => move('count')),
       icoBtn('base-loading', 'swap', 'Отгрузка вручную', () => move('loading', (active.find((b) => !b.scale) || {}).id)),
+      icoBtn('base-return', 'swap', 'Слили с машины на базу', () => move('return')),
       icoBtn('base-adjust', 'sliders', 'Поправка', () => move('adjust')),
       icoBtn('base-setup', 'pin', 'Базы и весы', setup),
       icoBtn('base-add', 'plus', 'Добавить базу', () => form('Новая база', [
@@ -2579,7 +2588,7 @@ async function renderBases() {
       }))) : null,
     el('div', { class: 'tanks', id: 'base-now' },
       r.now.bases.map((b) => tankCard(b, { name: b.name, bad: !b.count_ts,
-        sub: b.count_ts ? `замер ${when(b.count_ts)}: ${L(b.count_l)}; приход +${T(b.received_t)}, отгружено в газовозы −${T(b.loaded_kg / 1000)}` + (b.adjust_l ? `, поправки ${b.adjust_l > 0 ? '+' : ''}${L(b.adjust_l)}` : '')
+        sub: b.count_ts ? `замер ${when(b.count_ts)}: ${L(b.count_l)}; приход +${T(b.received_t)}, отгружено в газовозы −${T(b.loaded_kg / 1000)}` + (b.returned_t ? `, вернули с машин +${T(b.returned_t)}` : '') + (b.adjust_l ? `, поправки ${b.adjust_l > 0 ? '+' : ''}${L(b.adjust_l)}` : '')
           : 'Нет остатка по замеру — внесите его, от него идёт счёт' })),
       r.now.bases.length > 1 ? tankCard(r.now, { total: true, name: 'Всего на базах', sub: 'обновлено ' + when(r.now.at) + ', само раз в минуту' }) : null),
     store ? null : fleetBlock(fleet, r.now.total),
@@ -2602,10 +2611,10 @@ async function renderBases() {
       el('div', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, allTime ? 'Движение газа за всё время' : 'Движение газа за месяц')),
         r.moves.length ? el('div', { class: 'scroll' }, el('table', { id: 'base-moves' },
           el('thead', null, el('tr', null, ['Время', 'База', 'Что', 'Машина'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Количество'), ['Накладная', 'Комментарий', ''].map((t) => el('th', null, t)))),
-          el('tbody', null, r.moves.map((m) => el('tr', { 'data-move': m.id }, el('td', null, when(m.ts)), el('td', null, m.base), el('td', null, r.kinds[m.kind] + (m.source === 'scale' ? ' (весы)' : '')),
+          el('tbody', null, r.moves.map((m) => el('tr', { 'data-move': m.id }, el('td', null, when(m.ts)), el('td', null, m.base), el('td', null, r.kinds[m.kind] + (m.source === 'scale' ? (m.est ? ' (расчётно)' : ' (весы)') : '')),
             el('td', null, m.plate + (m.trailer ? ' + ' + m.trailer : '')),
             // приход и отгрузка в газовоз — тонны; литры мелко
-            el('td', { class: 'num qty' }, (m.kind === 'loading' ? '−' : m.kind === 'receipt' ? '+' : '') + T(m.kind === 'loading' ? m.kg / 1000 : m.t), el('small', null, fmt(m.liters) + ' л')),
+            el('td', { class: 'num qty' }, (m.kind === 'loading' ? (m.t < 0 ? '' : '−') : m.kind === 'receipt' || m.kind === 'return' ? '+' : '') + T(m.kind === 'loading' ? Math.abs(m.kg / 1000) : m.t), el('small', null, fmt(m.liters) + ' л')),
             el('td', null, m.doc, m.photo ? el('a', { class: 'doc-photo', href: `/api/logist/base-doc/${m.id}?t=${encodeURIComponent(token)}`, target: '_blank', rel: 'noopener' }, ' фото') : null), el('td', null, m.created_by && store ? m.comment : [m.comment, m.created_by && m.source === 'manual' ? el('small', { class: 'by' }, ' · ' + m.created_by) : null]),
             el('td', null, (canEdit && m.source === 'manual') || (store && m.mine) ? el('button', { onclick: () => confirmBox(`Удалить запись: ${r.kinds[m.kind]}, ${m.base}, ${T(m.kind === 'loading' ? m.kg / 1000 : m.t)}?`, 'Удалить', () => api('/api/logist/bases/moves/' + m.id, 'DELETE')) }, 'Удалить') : null))))))
           : el('p', { class: 'empty' }, 'Записей нет.'))),
@@ -2652,19 +2661,21 @@ function fleetBlock(fleet, basesTotal) {
   }, 30000);
   const card = (t) => {
     const live = t.pct !== null && t.pct !== undefined;
-    const liters = t.liters !== null ? t.liters : t.scale_l;
-    const pct = live ? t.pct : (t.scale_l !== null && t.tank_l ? t.scale_l / t.tank_l * 100 : null);
+    const calc = t.calc_l !== null && t.calc_l !== undefined;            // нет датчика: последнее взвешивание и записи после него
+    const liters = t.liters !== null ? t.liters : live ? null : calc ? t.calc_l : null;
+    const pct = live ? t.pct : (calc && t.tank_l && !t.both ? t.calc_l / t.tank_l * 100 : null);
     const stale = live && t.age_s !== null && t.age_s !== undefined && t.age_s > 900;
     const src = live ? `датчик СУГ ${fmt(t.pct)} %` + (t.at ? ' · ' + when(t.at).slice(11) : '')
-      : t.scale_l !== null ? 'по весам (датчик СУГ: ' + (t.why || 'нет данных') + ')' : (t.why || (fleet.sensor ? 'нет данных датчика' : 'Ставтрэк не подключён'));
+      : calc ? `расчётный остаток на ${when(t.calc_at)}${t.both ? ', вместе с прицепом' : ''} (датчик СУГ: ${t.why || 'нет данных'})` : (t.why || (fleet.sensor ? 'нет данных датчика' : 'Ставтрэк не подключён'));
     return el('div', { class: 'tank-card truck-card', 'data-truck': t.plate },
       el('div', { class: 'tn' }, el('span', null, t.plate), el('span', { class: 'tag-k' }, t.kind === 'trailer' ? 'прицеп' : 'газовоз'),
         canEdit() ? el('button', { class: 'rm', title: 'Убрать из газовозов', 'aria-label': 'Убрать ' + t.plate + ' из газовозов',
           onclick: () => confirmBox(`Убрать ${t.plate} из блока «Газовозы»? Машина останется в справочнике, вернуть её можно кнопкой «Добавить газовоз».`, 'Убрать',
             () => api('/api/logist/fleet-gas', 'POST', { plate: t.plate, remove: true })) }, '×') : null),
-      truckSvg(pct, t.kind, 'нет данных'),
+      truckSvg(pct, t.kind, 'нет данных', t.over),
       el('div', { class: 'amt' }, el('span', { class: 'v' }, liters === null || liters === undefined ? (live ? fmt(t.pct) + ' %' : '—') : fmt(liters) + ' л'),
         t.tank_l ? ' из ' + fmt(t.tank_l) + ' л' : ' · объём цистерны не указан'),
+      t.over ? el('div', { class: 's over', role: 'alert' }, `⚠ Перелив: ${fmt(t.fill_pct)} %, можно не больше ${fmt(fleet.max_pct)} %`) : null,
       el('div', { class: 's' + (live ? '' : ' why') }, src),
       stale ? el('div', { class: 's stale' }, '⚠ трекер не обновлялся ' + agoText(t.age_s) + ' — показание старое') : null,
       t.tractor || t.driver ? el('div', { class: 's' }, [t.tractor ? 'с тягачом ' + t.tractor : '', t.driver].filter(Boolean).join(' · ')) : null,
@@ -2685,6 +2696,61 @@ const gasLegend = () => el('div', { class: 'card legend' }, el('b', null, 'Со�
   [['#ff4d5e', 'Низкий', '0–30 %'], ['#22d3ee', 'Нормальный', '30–70 %'], ['#2fd27a', 'Высокий', '70–100 %']].map(([c, t, r]) =>
     el('span', { class: 'li' }, el('i', { style: `background:${c};color:${c}` }), el('span', null, el('b', null, t), el('small', null, r)))));
 
+// ----- баланс газа за месяц: базы и машины в тоннах, что не сходится и почему
+let balMonth = today.slice(0, 7);
+function closeOrder(o) {
+  form(`Отвезли: ${o.client}`, [
+    { name: 'ts', label: 'Когда слили газ', type: 'datetime-local', value: o.day + 'T12:00' },
+    { name: 'liters', label: 'Сколько слили, литров', value: String(o.liters), inputmode: 'decimal' },
+    { name: 'plate', label: 'Машина', value: o.plate || '', options: [{ value: '', label: 'Выберите' }].concat(refs.vehicles.filter((v) => v.kind !== 'trailer').map((v) => ({ value: v.plate, label: v.plate }))) },
+    { name: 'pay', label: 'Оплата', value: '', options: [{ value: '', label: o.private ? 'Выберите' : 'Не указана' }, { value: 'cash', label: 'Наличные' }, { value: 'card', label: 'Карта / перевод' }, { value: 'invoice', label: 'По счёту (безнал)' }, { value: 'unpaid', label: 'Не оплатил' }] },
+    { name: 'price', label: 'Цена за литр, ₽ (для наличных и карты)', inputmode: 'decimal' },
+  ], 'Закрыть заказ', (v) => api(`/api/logist/orders/${o.id}/done`, 'POST', v));
+}
+async function renderBalance() {
+  const r = await api('/api/logist/gas-balance?month=' + balMonth);
+  const can = me.role === 'logist', B = r.base_total, C = r.truck_total;
+  const n = (v) => (v ? T(v) : '—');
+  const signed = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + T(Math.abs(v));
+  const off = (v) => (v === null || v === undefined || Math.abs(v) < 0.001 ? '—' : el('b', { class: Math.abs(v) > 0.3 ? 'bad' : '' }, signed(v)));
+  const td = (v, b) => el('td', { class: 'num' }, b ? el('b', null, v) : v);
+  const table = (id, head, rows, foot) => el('div', { class: 'scroll tight' }, el('table', { id },
+    el('thead', null, el('tr', null, head.map((t, i) => el('th', { class: i ? 'num' : null }, t)))), el('tbody', null, rows, foot)));
+  const card = (title, note, ...kids) => el('section', { class: 'card l-card' }, el('div', { class: 'card-h' }, el('h2', null, title), note ? el('small', null, note) : null), kids);
+  const lines = (id, list) => el('ul', { class: 'bal-list', id }, list);
+  const diff = Math.round((B.short_t + C.diff_t) * 1000) / 1000;
+  const checked = r.counts.length + r.trucks.reduce((a, x) => a + x.checks, 0);
+  const left = r.bases.filter((b) => b.counted).reduce((a, b) => a + b.end_t, 0), blind = r.bases.filter((b) => !b.counted).map((b) => b.name);
+  const rig = (x) => x.plate + (x.trailer ? ' + ' + x.trailer : '');
+  return el('div', null,
+    el('p', { class: 'note' }, 'Каждая тонна либо на базе, либо в машине, либо у клиента. Здесь видно, сколько было, пришло, продано и осталось, а где не сходится, на сколько.'),
+    el('div', { class: 'controls page-ctl' }, monthSwitch(balMonth, (v) => { balMonth = v; render(); }, 'bal-month')),
+    el('div', { class: 'kpis' },
+      kpiBox('Пришло', T(B.received_t + C.refuel_t), `на базы ${T(B.received_t)}, дозаправки в пути ${T(C.refuel_t)}`),
+      kpiBox('Продано', T(C.sold_t), 'по записям водителей'),
+      kpiBox('Осталось', T(left + C.end_t), `на базах ${T(left)}, в машинах ${T(C.end_t)}` + (blind.length ? `; без базы ${blind.join(', ')}` : '')),
+      kpiBox('Не сходится', !checked ? '—' : diff ? signed(diff) : T(0), !checked ? 'пока не с чем сравнить: нужен замер базы или возвращение машины на весы' : diff < 0 ? 'газа меньше, чем должно быть' : diff > 0 ? 'газа больше, чем должно быть' : 'всё сходится', 'bal-diff')),
+    r.wrong.length ? card('Слив на базу записан как продажа', 'Перенесите: газ вернётся в остаток базы и уйдёт из продаж и долгов',
+      lines('bal-wrong', r.wrong.map((w) => el('li', null, el('span', null, el('b', null, `${w.client}: ${fmt(w.liters)} л`), ` ${when(w.ts)}, ${w.plate}, ${w.driver}`),
+        can ? el('button', { onclick: () => confirmBox(`Перенести ${fmt(w.liters)} л из продаж в остаток базы ${w.base}?`, 'Перенести', () => api(`/api/logist/unloads/${w.id}/to-base`, 'POST', { base_id: w.base_id })) }, 'Это слив на базу') : null)))) : null,
+    card('Базы', null, table('bal-bases', ['База', 'Было', 'Пришло', 'Вернули с машин', 'Залили в машины', 'Поправки', 'Недостача / излишек', 'Осталось'],
+      r.bases.map((b) => el('tr', { 'data-base': b.id }, el('td', null, el('b', null, b.name), b.counted ? null : el('small', { class: 'bad', style: 'display:block' }, 'замера не было, остаток не известен')),
+        b.known ? td(T(b.start_t)) : el('td', { class: 'num' }, '—', b.first_t !== null ? el('small', { style: 'display:block' }, 'первый замер ' + T(b.first_t)) : null), td(n(b.received_t)), td(n(b.returned_t)), el('td', { class: 'num' }, n(b.loaded_t), b.est_t ? el('small', { style: 'display:block' }, 'из них расчётно ' + T(b.est_t)) : null),
+        td(b.adjust_t ? signed(b.adjust_t) : '—'), td(b.counts ? off(b.short_t) : 'не сверяли'), td(b.counted ? T(b.end_t) : 'не известно', true))))),
+    r.counts.length ? card('Замеры баз', 'Сколько должно было быть по записям и сколько оказалось', table('bal-counts', ['Когда и где', 'Должно быть', 'Замерили', 'Разница'],
+      r.counts.map((c) => el('tr', null, el('td', null, when(c.ts), el('b', null, ' ' + c.base)), td(T(c.must_t)), td(T(c.fact_t)), td(off(c.diff_t)))))) : null,
+    card('Машины', 'Разница: сколько газа показали весы при возвращении против записей водителя', r.trucks.length ? table('bal-trucks', ['Машина', 'Было', 'Залили на базе', 'Долили в пути', 'Продано', 'Вернули на базу', 'Не сходится', 'Осталось'],
+      r.trucks.map((x) => el('tr', { 'data-plate': x.plate }, el('td', null, el('b', null, x.plate), x.trailers.length ? el('small', { style: 'display:block' }, 'прицеп ' + x.trailers.join(', ')) : null,
+        el('small', { style: 'display:block' }, x.weighed ? 'взвешена ' + when(x.weighed) : 'не взвешивалась')),
+        td(x.start_t === null ? '—' : T(x.start_t)), td(n(x.loaded_t)), td(n(x.refuel_t)), td(n(x.sold_t)), td(n(x.returned_t)), td(x.checks ? (Math.abs(x.diff_t) < 0.001 ? '0 т' : off(x.diff_t)) : 'не сверяли'), td(x.end_t === null ? 'не известно' : T(x.end_t), true))),
+      el('tr', { class: 'total-row' }, el('td', null, el('b', null, 'Всего')), [C.start_t, C.loaded_t, C.refuel_t, C.sold_t, C.returned_t].map((v) => td(n(v), true)), td(off(C.diff_t)), td(T(C.end_t), true)))
+      : el('p', { class: 'empty' }, 'За этот месяц движения газа по машинам нет.')),
+    r.est.length ? card('Посчитано без одного взвешивания', 'Загрузка на базе списана по прошлому взвешиванию и записям водителя',
+      lines('bal-est', r.est.map((x) => el('li', null, el('span', null, el('b', null, `${rig(x)}: ${T(x.t)}`), ` ${when(x.ts)}, ${x.text.replace('расчётно: ', '')}`))))) : null,
+    r.gaps.length ? card('Не удалось посчитать', 'Проверьте остаток базы замером', lines('bal-gaps', r.gaps.map((x) => el('li', null, el('span', null, el('b', null, rig(x)), ` ${when(x.ts)}. ${x.text}`))))) : null,
+    el('p', { class: 'hint' }, `Продажи и дозаправки, введённые в литрах, переводятся в тонны по плотности ${fmt(r.density)} кг/л.`));
+}
+
 // ----- газ по машинам: все операции с газом и остаток в цистерне после каждой
 const gasCar = { plate: '', from: today, to: today };
 async function renderGasCar() {
@@ -2694,7 +2760,7 @@ async function renderGasCar() {
   const T = r.totals || {};
   const L = (v) => (v === null || v === undefined ? '—' : fmt(v));
   const sign = (v) => (v > 0 ? '+' : v < 0 ? '−' : '') + fmt(Math.abs(v));
-  const badge = { arrival: 'b-here', departure: 'b-go', weigh: 'b-app', unload: 'b-app', refuel: 'b-done', loading: 'b-go' };
+  const badge = { arrival: 'b-here', departure: 'b-go', weigh: 'b-app', unload: 'b-app', refuel: 'b-done', loading: 'b-go', return: 'b-here' };
   const kpi = (icon, k, v, sub, cls, id) => el('div', { class: 'okpi ' + cls, id }, el('span', { class: 'oi' }, navIcon(icon)),
     el('div', null, el('b', { class: 'kh' }, k), el('div', { class: 'v' }, v, el('small', null, v === '—' ? '' : ' л')), sub ? el('small', null, sub) : null));
   return el('div', null,
@@ -2709,7 +2775,7 @@ async function renderGasCar() {
       kpi('layers', 'На начало', L(T.opening_l), 'в цистерне', 'c-blue'),
       kpi('bases', 'Залито на базе', L(T.loaded_l), 'по весам и вручную', 'c-blue'),
       kpi('refuels', 'Долито в пути', L(T.refueled_l), 'дозаправки газом', 'c-violet'),
-      kpi('drop', 'Слито клиентам', L(T.unloaded_l), 'по отметкам водителя', 'c-amber'),
+      kpi('drop', 'Слито клиентам', L(T.unloaded_l), T.returned_l ? 'и на базу ' + fmt(T.returned_l) + ' л' : 'по отметкам водителя', 'c-amber'),
       kpi('check', 'На конец', L(T.closing_l), T.diff_l ? 'расхождение с весами: ' + sign(T.diff_l) + ' л' : 'сходится с весами', T.diff_l && Math.abs(T.diff_l) > 100 ? 'c-red' : 'c-green')) : null,
     r.totals ? el('p', { class: 'figures', id: 'gc-through' }, 'Через машину прошло ', el('b', null, fmt(T.through_l) + ' л'), ' газа: залито на базе ' + fmt(T.loaded_l) + ' л + долито ' + fmt(T.refueled_l) + ' л.') : null,
     el('section', { class: 'card l-card' }, el('div', { class: 'card-h' }, el('h2', null, navIcon('gascar', 'hi'), 'Движение газа · ' + (r.plate || '—'))),
@@ -2784,8 +2850,8 @@ async function renderDayRep() {
         el('tr', { class: 'total-row' }, td('Всего', 0, 1), td(''), td(fmt(r.unloads), 1, 1), td(fmt(r.total_l), 1, 1), td(fmt(r.total_kg), 1, 1), td(T(r.total_t), 1, 1)))
         : el('p', { class: 'empty' }, 'В этот день выгрузок не было.')),
     el('section', { class: 'card l-card' }, el('div', { class: 'card-h' }, el('h2', null, 'Базы')),
-      tbl('dayrep-bases', [['База'], ['Приход', 1], ['Отгружено в газовозы', 1], ['Остаток на конец дня', 1]],
-        r.bases.map((x) => el('tr', null, td(x.name, 0, 1), td(x.received_t ? T(x.received_t) : '—', 1), td(x.loaded_kg ? T(x.loaded_t) : '—', 1), td(T(x.end_t), 1, 1))))),
+      tbl('dayrep-bases', [['База'], ['Приход', 1], ['Вернули с машин', 1], ['Отгружено в газовозы', 1], ['Остаток на конец дня', 1]],
+        r.bases.map((x) => el('tr', null, td(x.name, 0, 1), td(x.received_t ? T(x.received_t) : '—', 1), td(x.returned_t ? T(x.returned_t) : '—', 1), td(x.loaded_kg ? T(x.loaded_t) : '—', 1), td(T(x.end_t), 1, 1))))),
     r.refuels.length || r.fuel.length ? el('div', { class: 'cards2' },
       el('section', { class: 'card' }, el('div', { class: 'card-h' }, el('h2', null, 'Дозаправки газом')),
         r.refuels.length ? tbl('dayrep-refuels', [['Водитель'], ['Машина'], ['Тонны', 1], ['Литры', 1]],
@@ -2803,7 +2869,7 @@ async function renderDayRep() {
           td(e.kind === 'unload' ? fmt(e.liters) + ' л' : T(e.t), 1, 1))))
         : el('p', { class: 'empty' }, 'Движения газа не было.')));
 }
-const JOURNAL = { receipt: 'Приход на базу', loading: 'Загрузка в газовоз', unload: 'Слито клиенту', refuel: 'Дозаправка в пути', count: 'Замер остатка', adjust: 'Поправка' };
+const JOURNAL = { receipt: 'Приход на базу', loading: 'Загрузка в газовоз', unload: 'Слито клиенту', refuel: 'Дозаправка в пути', return: 'Слили на базу', count: 'Замер остатка', adjust: 'Поправка' };
 
 // ---- газ на базах за месяц в тоннах: остаток на начало, приход, отгрузка, остаток на конец
 let monthRepMonth = today.slice(0, 7);
@@ -2823,10 +2889,10 @@ async function renderMonthRep() {
       el('button', { id: 'monthrep-xlsx', onclick: () => download('/api/logist/bases/month-report.xlsx?month=' + monthRepMonth, `ostatki_${monthRepMonth}.xlsx`) }, navIcon('report', 'bi'), 'Скачать Excel')),
     el('section', { class: 'card l-card' },
       r.bases.length ? el('div', { class: 'scroll' }, el('table', { id: 'monthrep' },
-        el('thead', null, el('tr', null, el('th', null, 'База'), ['Остаток на начало', 'Приход', 'Отгружено в газовозы', 'Поправки и замеры', 'Остаток на конец'].map((t) => el('th', { class: 'num' }, t)))),
+        el('thead', null, el('tr', null, el('th', null, 'База'), ['Остаток на начало', 'Приход', 'Вернули с машин', 'Отгружено в газовозы', 'Поправки и замеры', 'Остаток на конец'].map((t) => el('th', { class: 'num' }, t)))),
         el('tbody', null, r.bases.map((x) => el('tr', { 'data-base': x.id }, el('td', null, el('b', null, x.name), x.receipts ? el('small', { style: 'display:block' }, 'накладных: ' + x.receipts) : null),
-          td(x.start_t), td(x.received_t), td(x.loaded_t), td(x.other_t), td(x.end_t, true))),
-          r.bases.length > 1 ? el('tr', { class: 'total-row' }, el('td', null, el('b', null, 'Всего')), td(r.total.start_t, true), td(r.total.received_t, true), td(r.total.loaded_t, true), td(r.total.other_t, true), td(r.total.end_t, true)) : null)))
+          td(x.start_t), td(x.received_t), td(x.returned_t), td(x.loaded_t), td(x.other_t), td(x.end_t, true))),
+          r.bases.length > 1 ? el('tr', { class: 'total-row' }, el('td', null, el('b', null, 'Всего')), td(r.total.start_t, true), td(r.total.received_t, true), td(r.total.returned_t, true), td(r.total.loaded_t, true), td(r.total.other_t, true), td(r.total.end_t, true)) : null)))
         : el('p', { class: 'empty' }, 'Баз нет.')),
     el('p', { class: 'hint' }, `Литры переводятся в тонны по плотности газа ${fmt(r.density)} кг/л (её меняет администратор в настройках).`));
 }
@@ -3106,7 +3172,7 @@ async function renderLegs() {
       el('thead', null, el('tr', null, ['Выезд и возврат', 'Машина и водитель'].map((t) => el('th', null, t)),
         ['При выезде, л', 'Долито в пути, л', 'При возврате, л', 'Топливо, л', 'По весам, л', 'По водителю, л', 'Разница, л'].map((t) => el('th', { class: 'num' }, t)), el('th', null, 'Итог'))),
       el('tbody', null, rows.map((g) => el('tr', null, el('td', null, when(g.start), el('small', null, g.end ? when(g.end) : 'ещё в рейсе')), el('td', null, g.plate + (g.trailer ? ' + ' + g.trailer : ''), el('small', null, g.driver)),
-        el('td', { class: 'num' }, fmt(g.out_l)), el('td', { class: 'num' }, g.refuel_l ? '+' + fmt(g.refuel_l) : ''), el('td', { class: 'num' }, fmt(g.in_l)),
+        el('td', { class: 'num' }, fmt(g.out_l)), el('td', { class: 'num' }, g.refuel_l ? '+' + fmt(g.refuel_l) : '', g.return_l ? el('small', { style: 'display:block' }, 'на базу −' + fmt(g.return_l)) : null), el('td', { class: 'num' }, fmt(g.in_l)),
         el('td', { class: 'num', title: g.fuel_fix_l === null ? 'Нет показаний ДУТ на обоих взвешиваниях' : `ДУТ: ${fmt(g.fuel_out)} л при выезде, ${fmt(g.fuel_in)} л при возврате` }, g.fuel_fix_l === null ? '' : '−' + fmt(g.fuel_fix_l)),
         el('td', { class: 'num' }, fmt(g.scale_l)),
         el('td', { class: 'num' }, fmt(g.driver_l) + ` (${g.unloads})`), el('td', { class: 'num' + (g.status === 'bad' ? ' bad' : '') }, el('b', null, fmt(g.diff_l))), el('td', null, status(g)))))))

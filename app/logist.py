@@ -30,7 +30,7 @@ from . import settings as st
 from .plates import normalize as norm_plate
 from .routing import PRECISE, RouteError, Routing, best_order
 from . import bases as gas_bases
-from . import care, garage, parts
+from . import care, garage, gasflow, parts
 from .updates import Updates
 from .amocrm import ROLES as AMO_ROLES, AmoCRM, AmoError, clean_domain
 from .stavtrack import Stavtrack, StError, lpg_pct
@@ -434,10 +434,22 @@ def legs(db, density: float, tol_pct: float, tol_l: float, date_from: str | None
          date_to: str | None = None, plate: str | None = None) -> list[dict]:
     """Поездки по клиентам: от взвешивания «уехал с базы» до следующего «приехал».
     По весам отвезено = газ при выезде − газ при возвращении; по водителю — сумма его выгрузок."""
-    sql, args = "SELECT * FROM trips WHERE status<>'cancelled' AND plate<>'' AND w2_ts IS NOT NULL", []
+    sql, args = ("SELECT t.*, w.kind AS k1 FROM trips t LEFT JOIN weighings w ON w.id=t.w1_id "
+                 "WHERE t.status<>'cancelled' AND t.plate<>'' AND t.w1_ts IS NOT NULL"), []
     if plate:
-        sql += " AND plate=?"; args.append(plate)
-    trips = db.q(sql + " ORDER BY plate, w2_ts", args)
+        sql += " AND t.plate=?"; args.append(plate)
+    trips, later = db.q(sql + " ORDER BY t.plate, t.w1_ts, t.id", args), {}
+    for t in trips:
+        # взвесился только на выезде: в рейсе это первое взвешивание, но по смыслу — выезд
+        t["out_only"] = t["w2_ts"] is None and t["k1"] == "departure"
+        if t["out_only"]:
+            t.update(w2_id=t["w1_id"], w2_ts=t["w1_ts"], w2=t["w1"], gas_out=t["gas_in"], gas_in=None)
+        later.setdefault(t["plate"], []).append(t)
+    trips = sorted((t for t in trips if t["w2_ts"] is not None), key=lambda t: (t["plate"], t["w2_ts"]))
+    hand = {}
+    if db.q("SELECT 1 FROM sqlite_master WHERE name='base_moves'"):
+        for m in db.q("SELECT * FROM base_moves WHERE deleted IS NULL AND kind IN ('loading','return') AND plate<>''"):
+            hand.setdefault(m["plate"], []).append((m["ts"], m["kind"], gasflow.move_kg(m, density) / density))
     out = []
     st = db.q("SELECT value FROM kv WHERE key='stavtrack'") if db.q(
         "SELECT 1 FROM sqlite_master WHERE name='weigh_fuel'") else []
@@ -457,9 +469,7 @@ def legs(db, density: float, tol_pct: float, tol_l: float, date_from: str | None
             continue
         if date_to and start > date_to:
             continue
-        nxt = db.q("SELECT * FROM trips WHERE plate=? AND status<>'cancelled' AND w1_ts>? ORDER BY w1_ts LIMIT 1",
-                   (t["plate"], start))
-        nxt = nxt[0] if nxt else None
+        nxt = next((x for x in later[t["plate"]] if x["w1_ts"] > start), None)
         end = nxt["w1_ts"] if nxt else None
         rows = db.q("SELECT u.*, c.name AS client FROM unloads u JOIN clients c ON c.id=u.client_id "
                     "WHERE u.plate=? AND u.deleted IS NULL AND u.ts>=? AND u.ts<? ORDER BY u.ts",
@@ -468,21 +478,25 @@ def legs(db, density: float, tol_pct: float, tol_l: float, date_from: str | None
         refuel_l = sum(r["liters"] for r in db.q(
             "SELECT liters FROM refuels WHERE plate=? AND deleted IS NULL AND ts>=? AND ts<?",
             (t["plate"], start, end or "9999"))) if db.q("SELECT 1 FROM sqlite_master WHERE name='refuels'") else 0
+        # загрузка и слив на базе, записанные водителем или логистом, пока машина была в пути
+        by_hand = [(k, v) for ts, k, v in hand.get(t["plate"], []) if start <= ts < (end or "9999")]
+        refuel_l += sum(v for k, v in by_hand if k == "loading")
+        return_l = sum(v for k, v in by_hand if k == "return")
         out_l = round(t["gas_out"] / density)
         leg = {"id": t["id"], "plate": t["plate"], "trailer": t.get("trailer") or "", "driver": t.get("driver") or "",
                "start": start, "end": end, "out_l": out_l, "in_l": None, "scale_l": None,
                "driver_l": by_driver, "unloads": len(rows), "diff_l": None, "diff_pct": None,
-               "status": "open", "left_l": round(out_l + refuel_l - by_driver),
+               "status": "open", "left_l": round(out_l + refuel_l - by_driver - return_l), "return_l": round(return_l),
                "fuel_out": fuel_at(t.get("w2_id")), "fuel_in": None, "fuel_fix_l": None,
                "refuel_l": round(refuel_l, 1)}
         if nxt:
             same = (nxt.get("trailer") or "") == leg["trailer"]
             if nxt.get("gas_in") is None or not same:
-                leg["status"] = "unknown"      # нет тары или вернулся с другим прицепом — сравнить нельзя
+                leg["status"] = "unknown"      # нет тары, не взвесился при возвращении или вернулся с другим прицепом — сравнить нельзя
             else:
                 leg["in_l"] = round(nxt["gas_in"] / density)
                 # отвезено по весам = было при выезде + долито газа в пути − осталось при возврате
-                leg["scale_l"] = round(leg["out_l"] + refuel_l - leg["in_l"])
+                leg["scale_l"] = round(leg["out_l"] + refuel_l - return_l - leg["in_l"])
                 leg["fuel_in"] = fuel_at(nxt.get("w1_id"))
                 if leg["fuel_out"] is not None and leg["fuel_in"] is not None:
                     # Топливо уже вычтено из газа при каждом взвешивании (db.recalc_gas);
@@ -601,6 +615,11 @@ def build_routes(ctx, public: bool) -> list[Route]:
 
     def density() -> float:
         return float((ctx.cfg.get("gas") or {}).get("density") or 0.55)
+
+    def max_pct() -> float:
+        """До скольких процентов можно заливать цистерну (сжиженный газ расширяется от тепла)."""
+        r = db.q("SELECT value FROM kv WHERE key='gas_max_pct'")
+        return float(r[0]["value"]) if r else 85.0
 
     def handler(fn):
         async def wrapped(request: Request):
@@ -788,8 +807,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
         if start[:10] < now.strftime("%Y-%m-%d") and start < (now - timedelta(hours=12)).isoformat(timespec="seconds"):
             return None
         closed = db.q("SELECT 1 FROM assign_log WHERE plate=? AND end_reason='водитель закрыл день' AND ended_at>=? LIMIT 1", (plate, start)) \
-            or db.q("SELECT 1 FROM trips t JOIN weighings w ON w.id=t.w2_id JOIN drivers d ON d.id=w.driver_id "
-                    "WHERE t.plate=? AND t.w2_ts=? AND d.as_by='день закрыт' AND d.as_at>=? LIMIT 1", (plate, start, start))
+            or db.q("SELECT 1 FROM trips t JOIN weighings w ON w.id=COALESCE(t.w2_id, t.w1_id) JOIN drivers d ON d.id=w.driver_id "
+                    "WHERE t.plate=? AND COALESCE(t.w2_ts, t.w1_ts)=? AND d.as_by='день закрыт' AND d.as_at>=? LIMIT 1", (plate, start, start))
         return None if closed else road
     ctx.road_now = road_now
 
@@ -849,6 +868,11 @@ def build_routes(ctx, public: bool) -> list[Route]:
             return None
         return {"lat": s_["base_lat"], "lon": s_["base_lon"], "radius_m": 400}
 
+    def base_ops(driver_id: int, since: str, kind: str) -> list[dict]:
+        return [{"id": m["op_id"], "plate": m["plate"], "tonnes": round(m["kg_x"] / 1000, 3), "ts": m["ts"], "base": m["base"]}
+                for m in reversed(gas_bases.manual_moves(db, since, "9999", density()))
+                if m["kind"] == kind and m["driver_id"] == driver_id]
+
     @handler
     async def app_me(request: Request):
         d = driver_of(request)
@@ -897,10 +921,9 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 "SELECT id, plate, text, created, done_at, done_by, done_note FROM issues "
                 "WHERE driver_id=? AND (done_at IS NULL OR created>=?) ORDER BY created DESC, rowid DESC", (d["id"], since))],
             "bases": db.q("SELECT id, name, scale FROM bases WHERE active=1 ORDER BY id"),
-            "base_loads": db.q("SELECT m.op_id AS id, m.plate, ROUND(m.liters*?/1000, 3) AS tonnes, m.ts, b.name AS base "
-                               "FROM base_moves m "
-                               "JOIN bases b ON b.id=m.base_id WHERE m.driver_id=? AND m.deleted IS NULL AND m.ts>=? "
-                               "ORDER BY m.ts DESC", (density(), d["id"], since)),
+            "base_loads": base_ops(d["id"], since, "loading"),
+            "base_returns": base_ops(d["id"], since, "return"),          # поле есть — сервер умеет «Слил на базу»
+            "max_pct": max_pct(),
             "road": road_info(plate),
             "tank_live": await tank_live(plate, trailer),
             "base": base_point(),
@@ -936,6 +959,13 @@ def build_routes(ctx, public: bool) -> list[Route]:
         if t.get("gas_in") is not None:
             kg = t["gas_out"] if t.get("gas_out") is not None else t["gas_in"]
             gas = {"kg": kg, "liters": round(kg / density())}
+            # объём: у машины с цистерной и прицепом — обе цистерны вместе
+            tank = sum((db.vehicle(p) or {}).get("tank_l") or 0 for p in (plate, trailer) if p)
+            if tank and direction == "departure":
+                pct, top = round(gas["liters"] / tank * 100, 1), max_pct()
+                gas.update(pct=pct, max_pct=top, over_l=round(gas["liters"] - tank * top / 100) if pct > top else 0)
+                if pct > top:
+                    ctx.ctrl.event(f"ВНИМАНИЕ: {plate} уехала с цистерной на {fmt_num(pct)} %, можно не больше {fmt_num(top)} %")
         return JSONResponse({"ok": True, "weight": res["weight"], "ts": res["ts"], "plate": res["plate"],
                              "trailer": trailer, "direction": direction, "gas": gas,
                              "photo": photo_url(";".join(res.get("snapshots") or []), bearer(request))})
@@ -1116,7 +1146,11 @@ def build_routes(ctx, public: bool) -> list[Route]:
             f.write_bytes(doc_jpg)
             db.x("UPDATE refuels SET doc_photo=? WHERE id=?", (rel, rid))
 
-    def apply_base_load(d: dict, op: dict):
+    def apply_base_return(d: dict, op: dict):
+        """Водитель слил газ из цистерны обратно на базу: это не продажа, остаток базы увеличивается."""
+        apply_base_load(d, op, "return")
+
+    def apply_base_load(d: dict, op: dict, kind: str = "loading"):
         """Водитель залил газ в цистерну на базе без весов АвтоВес: остаток базы уменьшается, газ числится за машиной."""
         oid = text(op.get("id"), "Код загрузки", 64)
         have = db.q("SELECT driver_id FROM base_moves WHERE op_id=?", (oid,))
@@ -1131,7 +1165,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         base = db.q("SELECT * FROM bases WHERE id=? AND active=1", (op.get("base_id"),))
         if not base:
             raise Bad("Выберите базу")
-        if base[0]["scale"]:
+        if base[0]["scale"] and kind == "loading":       # слив записываем и там: весы вычтут его из загрузки сами
             raise Bad(f"На базе {base[0]['name']} весы АвтоВес: взвесьтесь при въезде и выезде — загрузка запишется сама")
         # с версии 2.5 — тонны; kg принимаем от первых сборок
         try:
@@ -1140,14 +1174,16 @@ def build_routes(ctx, public: bool) -> list[Route]:
         except ValueError as exc:
             raise Bad("Тонны: укажите число") from exc
         if not 0 < kg <= 60000:
-            raise Bad("Загрузка: от 0 до 60 т")
+            raise Bad(("Загрузка" if kind == "loading" else "Слив на базу") + ": от 0 до 60 т")
         ts = local_ts(op.get("at"))
         note = text(op.get("comment"), "Комментарий", 200, False)
-        db.x("INSERT INTO base_moves(base_id,kind,liters,ts,plate,doc,comment,created,created_by,amount,unit,driver_id,op_id) "
-             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
-             (base[0]["id"], "loading", round(kg / density(), 1), ts, plate, "",
+        db.x("INSERT INTO base_moves(base_id,kind,liters,ts,plate,doc,comment,created,created_by,amount,unit,driver_id,op_id,kg) "
+             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+             (base[0]["id"], kind, round(kg / density(), 1), ts, plate, "",
               "; ".join(x for x in ((f"прицеп {trailer}" if trailer else ""), note) if x), now_iso(),
-              "водитель " + d["name"], round(kg / 1000, 3), "t", d["id"], oid))
+              "водитель " + d["name"], round(kg / 1000, 3), "t", d["id"], oid, round(kg, 1)))
+        if kind == "return":
+            ctx.ctrl.event(f"Водитель {d['name']}: слил на базу {base[0]['name']} {fmt_num(round(kg / 1000, 3))} т, {plate}")
 
     def apply_fuel(d: dict, op: dict):
         """Водитель заправил машину топливом (дизель): литры, сумма, фото чека. Пробег — по трекеру."""
@@ -1327,7 +1363,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
             try:
                 kinds = {"unload": apply_unload, "delete": apply_delete, "order_fail": apply_order_fail,
                          "refuel": apply_refuel, "order_status": apply_order_status, "fuel": apply_fuel,
-                         "base_load": apply_base_load, "issue": apply_issue, "order_pass": apply_order_pass,
+                         "base_load": apply_base_load, "base_return": apply_base_return, "issue": apply_issue, "order_pass": apply_order_pass,
                          "day_close": apply_day_close}
                 if not isinstance(op, dict) or op.get("type") not in kinds:
                     raise Bad("Неизвестный тип записи")
@@ -1934,7 +1970,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
             "unpaid": [row(r) for r in unpaid],
             "legs": [] if owner else bad_legs(),
             "failed_orders": [] if owner else failed_orders(),
-            "overdue_orders": [] if owner else overdue_orders(),
+            "overdue_orders": [] if owner else [{**o, "plate": rig_on(o["driver_id"], o["day"])[0]} for o in overdue_orders()],
             "passed_orders": [] if owner else passed_orders(),
             "fleet_alerts": [] if owner else fleet_alert_list(),
             "new_clients": [] if owner else db.q("SELECT id, name FROM clients WHERE reviewed=0 AND active=1 ORDER BY name"),
@@ -2192,12 +2228,48 @@ def build_routes(ctx, public: bool) -> list[Route]:
         return JSONResponse({"ok": True})
 
     def overdue_orders() -> list[dict]:
-        """Заказы прошлых дней, которые водитель не закрыл (за 30 дней)."""
+        """Заказы прошлых дней, которые водитель не закрыл. Срок тот же, за который ещё можно записать выгрузку."""
         now = datetime.now()
-        return db.q("SELECT o.id, o.day, o.liters, o.address, (o.amo_lead_id IS NOT NULL) AS amo, c.name AS client, d.name AS driver "
+        return db.q("SELECT o.id, o.day, o.liters, o.address, (o.amo_lead_id IS NOT NULL) AS amo, c.name AS client, d.name AS driver, "
+                    "o.driver_id, c.private "
                     "FROM orders o JOIN clients c ON c.id=o.client_id JOIN drivers d ON d.id=o.driver_id "
                     "WHERE o.status='new' AND o.day<? AND o.day>=? ORDER BY o.day, o.id",
-                    (now.strftime("%Y-%m-%d"), (now - timedelta(days=30)).strftime("%Y-%m-%d")))
+                    (now.strftime("%Y-%m-%d"), (now - timedelta(days=BACKDATE_DAYS)).strftime("%Y-%m-%d")))
+
+    def rig_on(driver_id: int, day: str) -> tuple[str, str]:
+        """На какой машине водитель был в этот день: выгрузки и взвешивания, иначе назначение логиста."""
+        a, z = day, day + "T23:59:59.999"
+        rows = db.q("SELECT plate, trailer, ts FROM unloads WHERE driver_id=? AND deleted IS NULL AND ts>=? AND ts<=? "
+                    "UNION ALL SELECT plate, trailer, ts FROM weighings WHERE driver_id=? AND plate<>'' AND ts>=? AND ts<=? ORDER BY 3 DESC LIMIT 1",
+                    (driver_id, a, z, driver_id, a, z)) or \
+            db.q("SELECT plate, trailer FROM assign_log WHERE driver_id=? AND at<=? AND (ended_at IS NULL OR ended_at>=?) ORDER BY at DESC LIMIT 1",
+                 (driver_id, z, a))
+        return (rows[0]["plate"], rows[0]["trailer"] or "") if rows else ("", "")
+
+    @handler
+    async def order_done(request: Request):
+        """Водитель отвёз газ, но не закрыл заказ: логист закрывает его за тот день, когда слили."""
+        u = logist_of(request)
+        rows = db.q("SELECT o.*, c.name AS client FROM orders o JOIN clients c ON c.id=o.client_id WHERE o.id=?", (request.path_params["oid"],))
+        if not rows or rows[0]["status"] != "new":
+            raise Bad("Заказ уже закрыт", 409)
+        o, b = rows[0], await body(request)
+        try:
+            at = datetime.fromisoformat(str(b.get("ts") or "")[:16])
+        except ValueError as exc:
+            raise Bad("Укажите, когда слили газ") from exc
+        if at > datetime.now() + timedelta(minutes=10):
+            raise Bad("Это время ещё не наступило")
+        plate = norm_plate(str(b.get("plate") or ""))[0]
+        rig = rig_on(o["driver_id"], at.strftime("%Y-%m-%d"))
+        d = db.q("SELECT * FROM drivers WHERE id=?", (o["driver_id"],))[0]
+        apply_unload(d, {"id": secrets.token_hex(16), "order_id": o["id"], "plate": plate, "trailer": rig[1] if rig[0] == plate else "",
+                         "liters": b.get("liters"), "at": at.isoformat(timespec="seconds"), "pay": b.get("pay") or "", "price": b.get("price"),
+                         "comment": "закрыл логист " + (u.get("name") or u["login"])})
+        log_change(u, "Заказ", f"{o['client']}, {care.num(o['liters'])} л на {parts.ru(o['day'])}", "не закрыт",
+                   f"выполнен {parts.ru(at.strftime('%Y-%m-%d'))}, {care.num(liters_value(b.get('liters')))} л")
+        push(o["driver_id"], "Логист закрыл заказ", f"{o['client']}: {care.num(liters_value(b.get('liters')))} л")
+        return JSONResponse({"ok": True})
 
     # ---- фото пломбы к выгрузке
     @handler
@@ -2351,6 +2423,15 @@ def build_routes(ctx, public: bool) -> list[Route]:
                     "at": live.get("at") if known else None, "age_s": live.get("age_s"), "why": live.get("why") or "",
                     "scale_l": road["left_l"] if road else None}
         rows = list(await asyncio.gather(*(one(v) for v in tanks)))
+        flow, top = gasflow.Flow(db, density()), max_pct()
+        for r in rows:                      # нет датчика — остаток по последнему взвешиванию и записям после него
+            calc = flow.truck_now(r["plate"], r["kind"])
+            r.update(calc_l=calc["liters"] if calc else None, calc_at=calc["at"] if calc else None, calc_wid=calc["wid"] if calc else None,
+                     both=bool(calc and calc["with"] and r["kind"] != "trailer"))
+            # заполнение для предела: датчик, а без него — по весам, пока машина в рейсе
+            r["fill_pct"] = r["pct"] if r["pct"] is not None else \
+                round(r["scale_l"] / r["tank_l"] * 100, 1) if r["scale_l"] is not None and r["tank_l"] and not r["both"] else None
+            r["over"] = r["fill_pct"] is not None and r["fill_pct"] > top
         rows.sort(key=lambda r: r["plate"])
         return rows, choice
 
@@ -2359,9 +2440,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
 
     async def check_fleet_alerts() -> int:
         """Открывает тревогу один раз на случай и сама закрывает, когда всё пришло в норму. Возвращает число открытых."""
-        if not stv.ready():
-            return 0
         rows, _ = await fleet_rows()
+        top = max_pct()
         now = now_iso()
         opened = {(r["plate"], r["kind"]): r for r in db.q("SELECT * FROM fleet_alerts WHERE resolved_at IS NULL")}
         for t in rows:
@@ -2373,12 +2453,20 @@ def build_routes(ctx, public: bool) -> list[Route]:
                            f"Трекер не выходит на связь {mins // 60} ч {mins % 60} мин", age),
                 "low": (pct is not None and not silent and pct < LOW_PCT, pct is not None and pct >= LOW_OK_PCT,
                         f"В цистерне {fmt_num(pct)} % газа" + (f" (~{t['liters']} л)" if t.get("liters") is not None else ""), pct),
+                "full": (t["over"] and not silent, not t["over"] and not silent,
+                         f"Перелив: цистерна заполнена на {fmt_num(t['fill_pct'])} %, можно не больше {fmt_num(top)} %"
+                         + ("" if pct is not None else " (по весам)"), t["fill_pct"]),
             }
             for kind, (bad, ok, text, value) in checks.items():
                 cur = opened.get((t["plate"], kind))
                 if bad and not cur:
                     db.x("INSERT INTO fleet_alerts(plate, kind, since, text, value) VALUES(?,?,?,?,?)",
                          (t["plate"], kind, now, text, value))
+                    if kind == "full":               # водителю этой машины — сразу на телефон
+                        for d in db.q("SELECT * FROM drivers WHERE active=1"):
+                            if t["plate"] in combo_of(d):
+                                push(d["id"], "Цистерна переполнена", f"{t['plate']}: {fmt_num(t['fill_pct'])} %, можно не больше "
+                                     f"{fmt_num(top)} %. Срочно свяжитесь с логистом")
                 elif bad and cur:
                     db.x("UPDATE fleet_alerts SET text=?, value=? WHERE id=?", (text, value, cur["id"]))
                 elif cur and ok:
@@ -2406,6 +2494,80 @@ def build_routes(ctx, public: bool) -> list[Route]:
         ctx.fleet_alerts_started = True
         threading.Thread(target=alerts_loop, name="fleet-alerts", daemon=True).start()
     ctx.check_fleet_alerts, ctx.tank_cache = check_fleet_alerts, tank_cache
+
+    @handler
+    async def gas_limit_api(request: Request):
+        u = logist_of(request)
+        pct = num_or_none((await body(request)).get("pct"), "Предел заполнения, %", 100)
+        if pct is None or pct < 50:
+            raise Bad("Предел заполнения: от 50 до 100 %")
+        was = max_pct()
+        db.x("INSERT INTO kv(key, value) VALUES('gas_max_pct', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(pct),))
+        if pct != was:
+            log_change(u, "Настройки", "Предел заполнения цистерн", f"{fmt_num(was)} %", f"{fmt_num(pct)} %")
+        return JSONResponse({"ok": True})
+
+    # ---- баланс газа: базы и машины за месяц, т; что не сходится и почему
+    @handler
+    async def gas_balance_api(request: Request):
+        stock_of(request)
+        month, dens = report_month(request), density()
+        start, end = month + "-01", gas_bases.next_month(month) + "-01"
+        flow = gasflow.Flow(db, dens)
+        base = gas_bases.period_report(db, dens, start, end, None, flow)
+        t_ = lambda kg: None if kg is None else round(kg / 1000, 3)      # noqa: E731
+        last = (datetime.fromisoformat(end) - timedelta(seconds=1)).isoformat(timespec="seconds")
+        trucks = []
+        for plate in sorted(set(flow.weighs) | set(flow.ops)):
+            x = flow.truck_period(plate, start, last)
+            if plate not in flow.gas_plates and not x["trailers"] and not flow.ops.get(plate):
+                continue                      # обычная машина на весах, не газовоз
+            if x["active"] or x["end"]:
+                trucks.append({"plate": plate, "trailers": x["trailers"], "start_t": t_(x["start"]), "loaded_t": t_(x["loaded"]),
+                               "refuel_t": t_(x["refuel"]), "sold_t": t_(x["unload"]), "returned_t": t_(x["return"]),
+                               "diff_t": t_(x["diff"]), "end_t": t_(x["end"]), "weighed": x["weighed"], "checks": x["checks"]})
+        keys = ("start_t", "loaded_t", "refuel_t", "sold_t", "returned_t", "diff_t", "end_t")
+        total = {k: round(sum(x[k] or 0 for x in trucks), 3) for k in keys}
+        loads, gaps = flow.loads()
+        est = [{"ts": x["ts"], "plate": x["plate"], "trailer": x["trailer"], "t": t_(x["kg"]), "text": x["comment"]}
+               for x in reversed(loads) if x["est"] and start <= x["ts"] < end]
+        # слив на базу, записанный как продажа: клиента назвали именем базы
+        names = {b["name"].casefold(): b for b in db.q("SELECT id, name FROM bases WHERE active=1")}
+        wrong = []
+        for r in db.q("SELECT u.id, u.ts, u.liters, u.plate, u.driver, c.name AS client FROM unloads u JOIN clients c ON c.id=u.client_id "
+                      "WHERE u.deleted IS NULL AND u.ts>=? AND u.ts<? ORDER BY u.ts DESC", (start, end)):
+            hit = next((b for n, b in names.items() if n in r["client"].casefold()), None)
+            if hit:
+                wrong.append({**r, "t": t_(r["liters"] * dens), "base_id": hit["id"], "base": hit["name"]})
+        return JSONResponse({"month": month, "density": dens, "bases": base["bases"], "base_total": base["total"], "counts": base["counts"],
+                             "trucks": trucks, "truck_total": total, "est": est,
+                             "gaps": [g for g in gaps if start <= g["ts"] < end], "wrong": wrong,
+                             "scale_base": next((b["name"] for b in db.q("SELECT name FROM bases WHERE scale=1 AND active=1")), "")})
+
+    @handler
+    async def unload_to_base(request: Request):
+        """Водитель записал слив на базу как продажу клиенту: переносим запись в движение базы."""
+        u = logist_of(request)
+        rows = db.q("SELECT * FROM unloads WHERE id=? AND deleted IS NULL", (request.path_params["uid"],))
+        if not rows:
+            raise Bad("Выгрузка не найдена", 404)
+        r = rows[0]
+        base = db.q("SELECT * FROM bases WHERE id=? AND active=1", ((await body(request)).get("base_id"),))
+        if not base:
+            raise Bad("Выберите базу")
+        if r["order_id"]:
+            raise Bad("Эта выгрузка закрыла заказ клиента — это не слив на базу")
+        if r["invoice"] == "done":
+            raise Bad("По выгрузке уже выставлен счёт")
+        kg = r["liters"] * density()
+        title = unload_name(r)
+        db.x("INSERT INTO base_moves(base_id,kind,liters,ts,plate,doc,comment,created,created_by,amount,unit,driver_id,op_id,kg) "
+             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+             (base[0]["id"], "return", r["liters"], r["ts"], r["plate"], "", "было записано как выгрузка", now_iso(),
+              "водитель " + r["driver"], r["liters"], "l", r["driver_id"], "u:" + r["id"], round(kg, 1)))
+        db.x("UPDATE unloads SET deleted=? WHERE id=?", (now_iso(), r["id"]))
+        log_change(u, "Выгрузка", title, f"{care.num(r['liters'])} л, продажа", f"слив на базу {base[0]['name']}")
+        return JSONResponse({"ok": True})
 
     @handler
     async def fleet_alert_seen(request: Request):
@@ -2470,9 +2632,13 @@ def build_routes(ctx, public: bool) -> list[Route]:
             db.x("UPDATE vehicles SET gas_fleet=1 WHERE plate=?", (plate,))
             return JSONResponse({"ok": True, "plate": plate})
         rows, choice = await fleet_rows()
-        known = [r["liters"] if r["liters"] is not None else r["scale_l"] for r in rows]
+        total = sum(r["liters"] for r in rows if r["liters"] is not None)
+        # без датчика — расчётный остаток; машину с прицепом взвешивают вместе, её газ считаем один раз
+        for wid in {r["calc_wid"] for r in rows if r["liters"] is None and r["calc_l"] is not None}:
+            same = [r for r in rows if r["calc_wid"] == wid]
+            total += max(0, same[0]["calc_l"] - sum(r["liters"] or 0 for r in same))
         return JSONResponse({"trucks": rows, "sensor": stv.ready(), "choice": choice,
-                             "total_l": round(sum(x for x in known if x is not None)),
+                             "total_l": round(total), "max_pct": max_pct(),
                              "capacity_l": round(sum(r["tank_l"] or 0 for r in rows))})
 
     # ---- логист назначает водителю машину и прицеп: приложение водителя переключается на них само
@@ -2560,16 +2726,16 @@ def build_routes(ctx, public: bool) -> list[Route]:
                       (plate, look, b)):
             ev.append({"ts": r["ts"], "type": "refuel", "title": "Долил газ", "text": r["station"], "delta_l": r["liters"],
                        "driver": r["driver"], "trailer": ""})
-        for m in db.q("SELECT m.ts, m.liters, m.created_by, m.driver_id, b.name AS base FROM base_moves m "
-                      "JOIN bases b ON b.id=m.base_id "
-                      "WHERE m.plate=? AND m.kind='loading' AND m.deleted IS NULL AND m.ts>=? AND m.ts<=?", (plate, look, b)):
-            by = m["created_by"] or ""
-            ev.append({"ts": m["ts"], "type": "loading", "title": "Залили на базе",
+        for m in gas_bases.manual_moves(db, look, b, dens):
+            if m["plate"] != plate or m["kind"] not in ("loading", "return"):
+                continue
+            by, back = m["created_by"] or "", m["kind"] == "return"
+            ev.append({"ts": m["ts"], "type": m["kind"], "title": "Слил на базу" if back else "Залили на базе",
                        "text": m["base"] + (" (записал водитель)" if m["driver_id"] else " (записано вручную)"),
-                       "delta_l": m["liters"], "driver": by[len("водитель "):] if m["driver_id"] else "", "trailer": ""})
+                       "delta_l": -m["liters"] if back else m["liters"], "driver": by[len("водитель "):] if m["driver_id"] else "", "trailer": ""})
         ev.sort(key=lambda e: e["ts"])
         bal, rows, opening, last_scale, started = None, [], None, None, False
-        tot = {"loaded": 0.0, "refueled": 0.0, "unloaded": 0.0, "diff": 0.0}
+        tot = {"loaded": 0.0, "refueled": 0.0, "unloaded": 0.0, "returned": 0.0, "diff": 0.0}
         for e in ev:
             shown = e["ts"] >= start
             if shown and not started:
@@ -2587,7 +2753,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 if bal is not None:
                     bal += e["delta_l"]
                 if shown:
-                    key = {"unload": "unloaded", "refuel": "refueled", "loading": "loaded"}[e["type"]]
+                    key = {"unload": "unloaded", "refuel": "refueled", "loading": "loaded", "return": "returned"}[e["type"]]
                     tot[key] += abs(e["delta_l"])
             e["balance_l"] = round(bal) if bal is not None else None
             if shown:
@@ -2597,7 +2763,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         totals = {"opening_l": round(opening) if opening is not None else None,
                   "closing_l": round(bal) if bal is not None else None,
                   "loaded_l": round(tot["loaded"]), "refueled_l": round(tot["refueled"]),
-                  "unloaded_l": round(tot["unloaded"]), "through_l": round(tot["loaded"] + tot["refueled"]),
+                  "unloaded_l": round(tot["unloaded"]), "returned_l": round(tot["returned"]), "through_l": round(tot["loaded"] + tot["refueled"]),
                   "diff_l": round(tot["diff"])}
         return JSONResponse({"vehicles": cars, "plate": plate, "from": start, "to": end, "rows": rows, "totals": totals})
 
@@ -2744,15 +2910,15 @@ def build_routes(ctx, public: bool) -> list[Route]:
         dens = density()
         a, z = ("", "9999") if month == "all" else (month + "-01", month + "-31T23:59:59")
         names = {b["id"]: b["name"] for b in db.q("SELECT id, name FROM bases")}
-        moves = gas_bases.manual_moves(db, a, z) + \
+        moves = gas_bases.manual_moves(db, a, z, dens) + \
             [x | {"base": names.get(x["base_id"], "")} for x in gas_bases.scale_loadings(db, dens, a, z)]
         if only is not None:
             moves = [m for m in moves if m["base_id"] in only]
         moves.sort(key=lambda m: m["ts"], reverse=True)
         moves = moves[:3000]
         for m in moves:                     # приход и отгрузка в газовозы — в тоннах (kg — для точности по весам)
-            m["t"] = gas_bases.tonnes(m["liters"], dens)
-            m["kg"] = m.get("kg") if m.get("kg") is not None else round(m["liters"] * dens)
+            m["t"] = round(m.get("kg_x", m["kg"]) / 1000, 3)
+            m.pop("kg_x", None)
             m["photo"] = bool(m.get("photo"))
             m["mine"] = m.get("created_by") == u["login"] and m["source"] == "manual"
         stats = gas_bases.month_stats(db, dens, month)
@@ -2788,7 +2954,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
             raise Bad("Количество: укажите число") from exc
         if amount != amount or abs(amount) > 10_000_000:
             raise Bad("Количество: укажите число")
-        if kind != "adjust" and amount < 0 or (kind in ("receipt", "loading") and amount == 0):
+        if kind != "adjust" and amount < 0 or (kind in ("receipt", "loading", "return") and amount == 0):
             raise Bad("Количество должно быть больше нуля")
         liters = {"l": amount, "kg": amount / density(), "t": amount * 1000 / density()}.get(unit)
         if liters is None:
@@ -2799,15 +2965,15 @@ def build_routes(ctx, public: bool) -> list[Route]:
         except ValueError as exc:
             raise Bad("Некорректные дата и время") from exc
         plate = norm_plate(str(b.get("plate") or ""))[0] if b.get("plate") else ""
-        if kind == "loading" and len(plate) < 6:
-            raise Bad("Отгрузка: укажите машину")
+        if kind in ("loading", "return") and len(plate) < 6:
+            raise Bad(("Отгрузка" if kind == "loading" else "Слив на базу") + ": укажите машину")
         if u["role"] == "storekeeper" and moment > datetime.now() + timedelta(minutes=10):
             raise Bad("Дата прихода ещё не наступила")
-        mid = db.x("INSERT INTO base_moves(base_id,kind,liters,ts,plate,doc,comment,created,created_by,amount,unit) "
-                   "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+        mid = db.x("INSERT INTO base_moves(base_id,kind,liters,ts,plate,doc,comment,created,created_by,amount,unit,kg) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                    (base[0]["id"], kind, round(liters, 1), moment.isoformat(timespec="seconds"), plate,
                     text(b.get("doc"), "Документ", 60, False), text(b.get("comment"), "Комментарий", 200, False),
-                    now_iso(), u["login"], amount, unit))
+                    now_iso(), u["login"], amount, unit, round(liters * density(), 1)))
         if doc_jpg:
             rel = f"base_docs/{moment.strftime('%Y-%m')}/{mid}.jpg"
             f = Path(ctx.cfg["data_dir"]) / rel
@@ -3601,17 +3767,15 @@ def build_routes(ctx, public: bool) -> list[Route]:
         loads = gas_bases.scale_loadings(db, dens)
         bases = []
         for b in db.q("SELECT * FROM bases WHERE active=1 ORDER BY id"):
-            mv = db.q("SELECT kind, liters FROM base_moves WHERE base_id=? AND deleted IS NULL AND ts>=? AND ts<=?",
-                      (b["id"], a, z))
+            mv = gas_bases.manual_moves(db, a, z, dens, b["id"])
             rec = sum(m["liters"] for m in mv if m["kind"] == "receipt")
-            load = sum(m["liters"] for m in mv if m["kind"] == "loading")
-            load_kg = round(load * dens)
+            back = sum(m["liters"] for m in mv if m["kind"] == "return")
+            load_kg = round(sum(m["kg_x"] for m in mv if m["kind"] == "loading"))
             if b["scale"]:
                 day_loads = [x for x in loads if a <= x["ts"] <= z and x["base_id"] == b["id"]]
-                load += sum(x["liters"] for x in day_loads)
                 load_kg += sum(x["kg"] for x in day_loads)
             end = gas_bases.base_state(db, b, dens, z, loads)["liters"]
-            bases.append({"name": b["name"], "received_t": t_(rec), "loaded_kg": load_kg, "loaded_t": round(load_kg / 1000, 3),
+            bases.append({"name": b["name"], "received_t": t_(rec), "returned_t": t_(back), "loaded_kg": load_kg, "loaded_t": round(load_kg / 1000, 3),
                           "end_l": end, "end_t": t_(end)})
         fuel = db.q("SELECT plate, SUM(liters) AS liters, SUM(COALESCE(sum_rub,0)) AS rub, COUNT(*) AS n FROM fuel_fills "
                     "WHERE deleted IS NULL AND ts>=? AND ts<=? GROUP BY plate ORDER BY plate", (a, z))
@@ -3627,17 +3791,16 @@ def build_routes(ctx, public: bool) -> list[Route]:
         dens = density()
         out = []
         names = {b["id"]: b["name"] for b in db.q("SELECT id, name FROM bases")}
-        for m in gas_bases.manual_moves(db, a, z):
-            kind = {"receipt": "receipt", "loading": "loading", "count": "count", "adjust": "adjust"}[m["kind"]]
+        for m in gas_bases.manual_moves(db, a, z, dens):
+            kind = {"receipt": "receipt", "loading": "loading", "count": "count", "return": "return", "adjust": "adjust"}[m["kind"]]
             out.append({"ts": m["ts"], "kind": kind, "base": m["base"], "plate": m["plate"],
-                        "who": m["created_by"] or "", "liters": m["liters"], "kg": round(m["liters"] * dens),
-                        "t": gas_bases.tonnes(m["liters"], dens),
+                        "who": m["created_by"] or "", "liters": m["liters"], "kg": m["kg"], "t": round(m["kg_x"] / 1000, 3),
                         "what": m["doc"] and f"накладная {m['doc']}" or "", "comment": m["comment"],
                         "src": "driver" if m.get("driver_id") else "manual"})
         for x in gas_bases.scale_loadings(db, dens, a, z):
             out.append({"ts": x["ts"], "kind": "loading", "base": names.get(x["base_id"], ""), "plate": x["plate"] +
                         (f" + {x['trailer']}" if x["trailer"] else ""), "who": "весы АвтоВес", "liters": x["liters"],
-                        "kg": x["kg"], "t": round(x["kg"] / 1000, 3), "what": "по взвешиванию", "comment": "", "src": "scale"})
+                        "kg": x["kg"], "t": round(x["kg"] / 1000, 3), "what": "расчётно" if x["est"] else "по взвешиванию", "comment": x["comment"] if x["est"] else "", "src": "scale"})
         events = gas_bases.loading_events(db, dens)
         for u in db.q("SELECT u.*, c.name AS client, o.address FROM unloads u JOIN clients c ON c.id=u.client_id "
                       "LEFT JOIN orders o ON o.id=u.order_id WHERE u.deleted IS NULL AND u.ts>=? AND u.ts<=?", (a, z)):
@@ -3688,9 +3851,9 @@ def build_routes(ctx, public: bool) -> list[Route]:
         for x in r["drivers"]:
             ws.append([safe_cell(x["driver"]), x["plates"], x["n"], x["liters"], x["kg"], x["t"]])
         ws.append([])
-        head("База", "Приход, т", "Отгружено в газовозы, т", "Остаток на конец дня, т", "Остаток, л")
+        head("База", "Приход, т", "Вернули с машин, т", "Отгружено в газовозы, т", "Остаток на конец дня, т", "Остаток, л")
         for x in r["bases"]:
-            ws.append([safe_cell(x["name"]), x["received_t"], x["loaded_t"], x["end_t"], x["end_l"]])
+            ws.append([safe_cell(x["name"]), x["received_t"], x["returned_t"], x["loaded_t"], x["end_t"], x["end_l"]])
         if r["refuels"]:
             ws.append([])
             head("Дозаправка газом: водитель", "Машина", "Тонны", "Литры")
@@ -3737,17 +3900,17 @@ def build_routes(ctx, public: bool) -> list[Route]:
         ws.append([f"Газ на базах за {r['month'][5:7]}.{r['month'][:4]}, тонны", "", "", "", "",
                    f"плотность {r['density']} кг/л"])
         ws[1][0].font = Font(bold=True, size=14)
-        ws.append(["База", "Остаток на начало, т", "Приход, т", "Отгружено в газовозы, т", "Поправки и замеры, т",
+        ws.append(["База", "Остаток на начало, т", "Приход, т", "Вернули с машин, т", "Отгружено в газовозы, т", "Поправки и замеры, т",
                    "Остаток на конец, т"])
         for c in ws[2]:
             c.font = Font(bold=True)
         for x in r["bases"]:
-            ws.append([safe_cell(x["name"]), x["start_t"], x["received_t"], x["loaded_t"], x["other_t"], x["end_t"]])
+            ws.append([safe_cell(x["name"]), x["start_t"], x["received_t"], x["returned_t"], x["loaded_t"], x["other_t"], x["end_t"]])
         t = r["total"]
-        ws.append(["Всего", t["start_t"], t["received_t"], t["loaded_t"], t["other_t"], t["end_t"]])
+        ws.append(["Всего", t["start_t"], t["received_t"], t["returned_t"], t["loaded_t"], t["other_t"], t["end_t"]])
         for c in ws[ws.max_row]:
             c.font = Font(bold=True)
-        for col, w in zip("ABCDEF", (28, 20, 14, 24, 22, 20)):
+        for col, w in zip("ABCDEFG", (28, 20, 14, 20, 24, 22, 20)):
             ws.column_dimensions[col].width = w
         return xlsx_out(wb, f"ostatki_{r['month']}.xlsx")
 
@@ -3813,6 +3976,14 @@ def build_routes(ctx, public: bool) -> list[Route]:
             if care.once(db, f"base:{bid}"):
                 push_staff("storekeeper", "Мало газа на базе", b["text"], base=bid)
                 sent.append(("storekeeper", b["text"]))
+        if now.hour >= 19:                       # заказ остался открытым: либо не отметил, либо не отвёз
+            day = now.strftime("%Y-%m-%d")
+            for d in db.q("SELECT driver_id AS id, COUNT(*) AS n FROM orders WHERE status='new' AND day<=? AND day>=? GROUP BY driver_id",
+                          (day, (now - timedelta(days=BACKDATE_DAYS)).strftime("%Y-%m-%d"))):
+                if care.once(db, f"orders:{d['id']}:{day}"):
+                    what = f"Не закрыто заказов: {d['n']}. Отвезли — нажмите «Слил газ», не получилось — «Не могу»"
+                    push(d["id"], "Закройте заказы", what)
+                    sent.append(("driver", what))
         if now.hour >= 20:
             day = now.strftime("%Y-%m-%d")
             for d in open_days(day):
@@ -4231,6 +4402,10 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/unloads/{uid}/paid", paid_mark, methods=["POST"]),
         Route("/api/logist/orders", orders_api, methods=["GET", "POST"]),
         Route("/api/logist/orders/{oid:int}/today", order_today, methods=["POST"]),
+        Route("/api/logist/orders/{oid:int}/done", order_done, methods=["POST"]),
+        Route("/api/logist/gas-balance", gas_balance_api),
+        Route("/api/logist/gas-limit", gas_limit_api, methods=["POST"]),
+        Route("/api/logist/unloads/{uid}/to-base", unload_to_base, methods=["POST"]),
         Route("/api/logist/orders/{oid:int}/cancel", order_cancel, methods=["POST"]),
         Route("/api/logist/orders/route", orders_route, methods=["POST"]),
         Route("/api/logist/routing", routing_api, methods=["GET", "POST"]),

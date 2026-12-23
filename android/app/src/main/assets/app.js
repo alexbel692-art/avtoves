@@ -319,7 +319,9 @@ function leftInTank() {
   // газ, долитый в пути и ещё не отправленный, тоже уже в цистерне
   const refilled = data.queue.filter((op) => op.type === 'refuel' && op.plate === data.plate)
     .reduce((sum, op) => sum + op.liters, 0);
-  return Math.round(road.left_l - queued + refilled);
+  const atBases = data.queue.filter((op) => (op.type === 'base_load' || op.type === 'base_return') && op.plate === data.plate)
+    .reduce((sum, op) => sum + (op.type === 'base_load' ? op.liters : -op.liters), 0);
+  return Math.round(road.left_l - queued + refilled + atBases);
 }
 
 // ----- экраны -----
@@ -353,7 +355,8 @@ function render() {
   else if (screen === 'unload') renderUnloadForm();
   else if (screen === 'refuel') renderRefuelForm();
   else if (screen === 'fuel') renderFuelForm();
-  else if (screen === 'baseload') renderBaseLoadForm();
+  else if (screen === 'baseload') renderBaseLoadForm(false);
+  else if (screen === 'basereturn') renderBaseLoadForm(true);
   else if (screen === 'issue') renderIssueForm();
   else renderMain();
 }
@@ -427,12 +430,15 @@ function tankCard(left, tank, orders) {
   const cap = tank || (live && live.tank_l) || null;
   const pct = live ? live.pct : (cap && now !== null ? Math.round(Math.max(0, Math.min(1, now / cap)) * 100) : null);
   const next = orders[0];
+  const max = me().max_pct || 85;
+  const over = pct !== null && pct > max;
   const short = next && now !== null && now !== undefined && next.liters > now;
-  return el('section', { class: 'tank' + (short ? ' low' : ''), id: 'left' },
+  return el('section', { class: 'tank' + (over ? ' over' : short ? ' low' : ''), id: 'left' },
     el('div', { class: 'k' }, left !== null ? 'В цистерне по весам' : 'В цистерне по датчику'),
     el('div', { class: 'v' }, now !== null && now !== undefined ? fmt(now) : '—', el('small', null, 'л')),
     pct !== null ? [el('div', { class: 'gauge', role: 'img', 'aria-label': `Заполнено на ${pct} %` }, el('div', { style: `width:${Math.max(0, Math.min(100, pct))}%` })),
       el('div', { class: 's' }, el('span', { id: 'tank-pct' }, (live ? 'датчик ППМ: ' : '') + fmt(pct) + ' %'), cap ? el('span', null, 'объём ' + fmt(cap) + ' л') : null)] : null,
+    over ? el('div', { class: 'warn', id: 'tank-over', role: 'alert' }, `Цистерна переполнена: можно не больше ${fmt(max)} %. Свяжитесь с логистом`) : null,
     short ? el('div', { class: 'warn', id: 'tank-warn' }, `На следующий заказ (${fmt(next.liters)} л) газа может не хватить`) : null);
 }
 
@@ -488,9 +494,10 @@ function renderMain() {
         icon('drop'), orders.length ? 'Выгрузка без заказа' : 'Записать выгрузку'),
       el('button', { id: 'new-refuel', 'aria-label': 'Дозаправка газом или топливом', onclick: () => {
         if (!vehicleReady()) return;
-        sheet('Что заправили?', [['pick-base', 'Газ на базе (тонны)', () => { screen = 'baseload'; render(); }],
+        sheet('Газ и топливо', [['pick-base', 'Газ на базе (тонны)', () => { screen = 'baseload'; render(); }],
           ['pick-gas', 'Газ на АГЗС в пути (тонны, накладная)', () => { screen = 'refuel'; render(); }],
-          ['pick-fuel', 'Топливо в бак (литры, чек)', () => { screen = 'fuel'; render(); }]]);
+          ['pick-fuel', 'Топливо в бак (литры, чек)', () => { screen = 'fuel'; render(); }],
+          canReturn() ? ['pick-return', 'Слил газ с машины на базу (тонны)', () => { screen = 'basereturn'; render(); }] : null].filter(Boolean));
       } }, icon('fuel'), 'Заправка'))),
     tabs('main'));
 }
@@ -522,10 +529,11 @@ function renderDay() {
           el('div', { class: 'top2' }, el('span', null, r.station || 'Газ в цистерну'), el('b', null, r.tonnes ? fmt(r.tonnes) + ' т' : fmt(r.liters) + ' л')),
           el('div', { class: 'meta' }, r.plate + ' · ' + new Date(r.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
             + (r.comment ? '. ' + r.comment : '') + (r.pending ? '. Ждёт связи' : ''))))] : null,
-      baseLoadsFor(selectedDate).list.length ? [el('h2', null, 'Загрузки на базе: ', el('span', { id: 'baseload-total' }, fmt(baseLoadsFor(selectedDate).total)), ' т'),
-        baseLoadsFor(selectedDate).list.map((r) => el('article', { class: 'trip' + (r.pending ? ' pending' : '') },
+      [false, true].map((back) => (baseLoadsFor(selectedDate, back).list.length ? [
+        el('h2', null, back ? 'Слито на базу: ' : 'Загрузки на базе: ', el('span', { id: back ? 'basereturn-total' : 'baseload-total' }, fmt(baseLoadsFor(selectedDate, back).total)), ' т'),
+        baseLoadsFor(selectedDate, back).list.map((r) => el('article', { class: 'trip' + (r.pending ? ' pending' : '') },
           el('div', { class: 'top2' }, el('span', null, 'База ' + r.base), el('b', null, fmt(r.tonnes) + ' т')),
-          el('div', { class: 'meta' }, r.plate + ' · ' + new Date(r.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + (r.pending ? '. Ждёт связи' : ''))))] : null,
+          el('div', { class: 'meta' }, r.plate + ' · ' + new Date(r.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) + (r.pending ? '. Ждёт связи' : ''))))] : null)),
       fuelsFor(selectedDate).list.length ? [el('h2', null, 'Топливо: ', el('span', { id: 'fuel-total' }, fmt(fuelsFor(selectedDate).total)), ' л'),
         fuelsFor(selectedDate).list.map((r) => el('article', { class: 'trip' + (r.pending ? ' pending' : '') },
           el('div', { class: 'top2' }, el('span', null, 'Топливо в бак'), el('b', null, fmt(r.liters) + ' л')),
@@ -774,18 +782,21 @@ function renderIssueForm() {
 }
 
 // ----- загрузка газа на базе без весов: водитель вносит килограммы, остаток базы уменьшается
-function baseLoadsFor(day) {
-  const known = new Set((me().base_loads || []).map((r) => r.id));
-  const pending = data.queue.filter((op) => op.type === 'base_load' && !known.has(op.id))
+const canReturn = () => Array.isArray(me().base_returns);       // сервер ещё не обновлён — кнопки «Слил на базу» нет
+function baseLoadsFor(day, back) {
+  const sent = (back ? me().base_returns : me().base_loads) || [];
+  const known = new Set(sent.map((r) => r.id));
+  const pending = data.queue.filter((op) => op.type === (back ? 'base_return' : 'base_load') && !known.has(op.id))
     .map((op) => ({ id: op.id, plate: op.plate, tonnes: op.tonnes, base: op.base_label, ts: op.at, pending: true }));
-  const list = pending.concat(me().base_loads || []).filter((r) => localDate(new Date(r.ts)) === day)
+  const list = pending.concat(sent).filter((r) => localDate(new Date(r.ts)) === day)
     .sort((a, b) => (new Date(a.ts) < new Date(b.ts) ? 1 : -1));
   return { list, total: Math.round(list.reduce((sum, r) => sum + (r.tonnes || 0), 0) * 1000) / 1000 };
 }
-function renderBaseLoadForm() {
+// back — слил газ из цистерны обратно на базу: это не продажа, остаток базы увеличится
+function renderBaseLoadForm(back) {
   const all = me().bases || [];
-  const bases = all.filter((b) => !b.scale);
-  const scaled = all.filter((b) => b.scale);
+  const bases = all.filter((b) => back || !b.scale);
+  const scaled = back ? [] : all.filter((b) => b.scale);
   const error = el('div', { class: 'error', role: 'alert', id: 'baseload-error' });
   const base = el('select', { id: 'load-base' }, bases.map((b) => el('option', { value: b.id }, b.name)));
   const kg = el('input', { id: 'load-tonnes', inputmode: 'none', autocomplete: 'off', class: 'big-num' });
@@ -798,29 +809,29 @@ function renderBaseLoadForm() {
       const b = bases.find((x) => String(x.id) === base.value);
       const value = Number(kg.value.replace(',', '.').trim());
       if (!b) { error.textContent = 'Выберите базу.'; return; }
-      if (!Number.isFinite(value) || value <= 0) { error.textContent = 'Укажите, сколько тонн газа залили.'; return; }
+      if (!Number.isFinite(value) || value <= 0) { error.textContent = back ? 'Укажите, сколько тонн газа слили.' : 'Укажите, сколько тонн газа залили.'; return; }
       if (value > 60) { error.textContent = 'Слишком большое значение: не больше 60 т.'; return; }
       const dens = me().density || 0.55;
       const t = Math.round(value * 1000) / 1000;
-      enqueue({ type: 'base_load', id: uuid(), plate: data.plate, trailer: data.trailer, base_id: b.id, base_label: b.name,
+      enqueue({ type: back ? 'base_return' : 'base_load', id: uuid(), plate: data.plate, trailer: data.trailer, base_id: b.id, base_label: b.name,
         tonnes: t, liters: Math.round(t * 1000 / dens), at: new Date().toISOString(), comment: comment.value.trim() });
       screen = 'main';
-      toast('Загрузка записана: ' + fmt(t) + ' т');
+      toast((back ? 'Слив на базу записан: ' : 'Загрузка записана: ') + fmt(t) + ' т');
       render();
       sync();
     },
   },
-  el('div', { class: 'target' }, el('b', null, 'Газ в цистерну на базе'), el('div', null, data.plate + (data.trailer ? ' + ' + data.trailer : ''))),
-  bases.length ? [el('label', { for: 'load-base' }, 'На какой базе'), base] : el('p', { class: 'hint' }, 'Нет баз без весов.'),
+  el('div', { class: 'target' }, el('b', null, back ? 'Газ из цистерны на базу' : 'Газ в цистерну на базе'), el('div', null, data.plate + (data.trailer ? ' + ' + data.trailer : ''))),
+  bases.length ? [el('label', { for: 'load-base' }, 'На какой базе'), base] : el('p', { class: 'hint' }, back ? 'Логист ещё не добавил базы.' : 'Нет баз без весов.'),
   scaled.length ? el('p', { class: 'hint' }, 'На базе ' + scaled.map((b) => b.name).join(', ') + ' весы АвтоВес: там взвесьтесь при въезде и выезде, загрузка запишется сама.') : null,
-  el('label', { for: 'load-tonnes' }, 'Сколько газа залили, тонн'), kg,
-  numberPad(kg, [], [['−1 т', -1], ['+1 т', 1], ['−0,1', -0.1], ['+0,1', 0.1]]),
+  el('label', { for: 'load-tonnes' }, back ? 'Сколько газа слили, тонн' : 'Сколько газа залили, тонн'), kg,
+  numberPad(kg, back && leftInTank() > 0 ? [['Весь остаток: ' + fmt(Math.round(leftInTank() * (me().density || 0.55)) / 1000) + ' т', Math.round(leftInTank() * (me().density || 0.55)) / 1000, 'all-back']] : [], [['−1 т', -1], ['+1 т', 1], ['−0,1', -0.1], ['+0,1', 0.1]]),
   el('label', { for: 'load-comment' }, 'Комментарий, если нужен'), comment,
   error);
   show(
     topBar(() => { screen = 'main'; render(); }),
-    page('solo', el('h1', null, 'Загрузка на базе'), form),
-    dock(true, el('button', { class: 'main', type: 'submit', form: 'baseload-form', id: 'save-baseload', disabled: !bases.length }, icon('check'), 'Записать загрузку')));
+    page('solo', el('h1', null, back ? 'Слив на базу' : 'Загрузка на базе'), form),
+    dock(true, el('button', { class: 'main', type: 'submit', form: 'baseload-form', id: 'save-baseload', disabled: !bases.length }, icon('check'), back ? 'Записать слив на базу' : 'Записать загрузку')));
 }
 
 function renderFuelForm() {
@@ -936,6 +947,7 @@ function describeOp(op) {
   if (op.type === 'day_close') return `Закрытие дня, машина ${op.plate}`;
   if (op.type === 'issue') return `Механику: ${op.plate}, «${op.text.slice(0, 40)}»`;
   if (op.type === 'base_load') return `Загрузка на базе ${op.base_label}, ${op.tonnes ? fmt(op.tonnes) + ' т' : fmt(op.kg) + ' кг'}`;
+  if (op.type === 'base_return') return `Слив на базу ${op.base_label}, ${fmt(op.tonnes)} т`;
   return `Удаление выгрузки ${op.label}`;
 }
 
@@ -999,7 +1011,9 @@ function renderWeigh() {
         el('div', { class: 'done-mark' }, icon('check'), r.direction === 'arrival' ? 'Приезд записан' : 'Выезд записан'),
         el('div', { class: 'scale' }, el('div', { class: 'weight', id: 'fixed-weight' }, fmt(r.weight) + ' кг'),
           el('div', { class: 'meta' }, 'Можно съезжать с весов')),
-        r.gas ? el('div', { class: 'info' }, 'Газа в машине по весам: ', el('b', null, fmt(r.gas.liters) + ' л')) : null,
+        r.gas ? el('div', { class: 'info' }, 'Газа в машине по весам: ', el('b', null, fmt(r.gas.liters) + ' л'), r.gas.pct ? ' · ' + fmt(r.gas.pct) + ' %' : '') : null,
+        r.gas && r.gas.over_l > 0 ? el('div', { class: 'overfill', id: 'overfill', role: 'alert' }, el('b', null, 'Цистерна переполнена'),
+          `Можно не больше ${fmt(r.gas.max_pct)} %. Лишних примерно ${fmt(r.gas.over_l)} л: слейте их на базу и взвеситесь снова. Свяжитесь с логистом.`) : null,
         r.photo ? el('img', { class: 'photo', alt: 'Фото машины на весах', src: session.server + r.photo }) : null),
       dock(false, el('button', { class: 'main', id: 'weigh-done', onclick: leave }, 'Готово')),
       tabs('weigh'));
@@ -1130,6 +1144,9 @@ function renderUnloadForm() {
   // Цена за литр и как клиент оплатил: наличные / карта — деньги получены, по счёту — юрлицу, не оплатил — уведомление логисту
   const price = el('input', { id: 'unload-price', inputmode: 'decimal', autocomplete: 'off', placeholder: 'например, 32,50' });
   const sum = el('div', { class: 'hint', id: 'unload-sum' });
+  // заказ прошлых дней: газ мог быть слит тогда, а не сегодня
+  const old = !!order && order.day < localDate();
+  const when = el('input', { id: 'unload-when', type: 'datetime-local', value: old ? order.day + 'T12:00' : '', max: localDate() + 'T23:59' });
   const recount = () => {
     const l = Number(amount.value.replace(',', '.')), p = Number(price.value.replace(',', '.'));
     sum.textContent = l > 0 && p > 0 ? 'Сумма: ' + fmt(Math.round(l * p * 100) / 100) + ' ₽' : '';
@@ -1154,7 +1171,7 @@ function renderUnloadForm() {
   };
 
   const store = (litersValue, clientId, label) => {
-    const now = new Date();
+    const now = old ? new Date(when.value) : new Date();
     const op = {
       type: 'unload', id: uuid(), plate: data.plate, trailer: data.trailer, liters: litersValue,
       at: now.toISOString(), day: localDate(now), comment: comment.value.trim(), client_label: label,
@@ -1196,23 +1213,26 @@ function renderUnloadForm() {
       }
       const value = Number(amount.value.replace(',', '.').trim());
       if (!Number.isFinite(value) || value <= 0) { error.textContent = 'Укажите, сколько литров слили.'; return; }
+      if (old && (!when.value || new Date(when.value) > new Date())) { error.textContent = 'Укажите, когда слили газ: день и время.'; return; }
       if (value > 200000) { error.textContent = 'Слишком большое значение: не больше 200 000 л.'; return; }
       if (isPrivate() && !pay && (order || select.value !== NEW)) { error.textContent = 'Отметьте форму оплаты: оплатил ли клиент.'; return; }
       const cost = Number(price.value.replace(',', '.').trim());
       if (price.value.trim() && (!Number.isFinite(cost) || cost <= 0 || cost > 1000)) { error.textContent = 'Цена за литр: число от 0 до 1000 ₽.'; return; }
       if ((pay === 'cash' || pay === 'card') && !(cost > 0)) { error.textContent = 'Укажите цену за литр, ₽ — клиент заплатил на месте.'; return; }
       const rounded = Math.round(value * 100) / 100;
-      const limit = left !== null ? left : tank;
+      const limit = old ? tank : left !== null ? left : tank;       // нынешний остаток к старой выгрузке не относится
       if (limit !== null && rounded > limit) {
-        const what = left !== null ? `остатка в цистерне по весам (${fmt(left)} л)` : `объёма цистерны (${fmt(tank)} л)`;
+        const what = left !== null && !old ? `остатка в цистерне по весам (${fmt(left)} л)` : `объёма цистерны (${fmt(tank)} л)`;
         ask(`${fmt(rounded)} л больше ${what}. Записать всё равно?`, 'Записать', () => store(rounded, clientId, label));
         return;
       }
       store(rounded, clientId, label);
     },
   },
-  order ? el('div', { class: 'target' }, el('b', null, order.client), order.address ? el('div', null, order.address) : null, el('div', { class: 'lit' }, 'По заказу: ' + fmt(order.liters) + ' л'))
-    : [el('label', { for: 'client' }, 'Кому слили'), select, newWrap],
+  order ? el('div', { class: 'target' }, el('b', null, order.client), order.address ? el('div', null, order.address) : null, el('div', { class: 'lit' }, 'По заказу: ' + fmt(order.liters) + ' л'),
+    old ? [el('label', { for: 'unload-when' }, 'Когда слили газ'), when, el('p', { class: 'hint' }, 'Заказ прошлых дней. Проверьте день: литры запишутся на него.')] : null)
+    : [canReturn() ? el('button', { type: 'button', class: 'quiet', id: 'to-base', onclick: () => { screen = 'basereturn'; render(); } }, 'Слил на базу, а не клиенту') : null,
+      el('label', { for: 'client' }, 'Кому слили'), select, newWrap],
   el('label', { for: 'liters' }, 'Сколько слили, литров'), amount,
   numberPad(amount, [order ? ['Как в заказе: ' + fmt(order.liters) + ' л', order.liters, 'as-order'] : null,
     left !== null && left > 0 ? ['Весь остаток: ' + fmt(left) + ' л', left, 'all-left'] : null].filter(Boolean)),

@@ -1,12 +1,12 @@
 """Остатки газа на базах (Онуфриево, Мотяково) и движение газа через базы.
 
 Датчиков уровня в ёмкостях баз пока нет, поэтому остаток считается по движению:
-    остаток = последний остаток по замеру + приход по документам − отгружено в газовозы ± поправки.
+    остаток = последний остаток по замеру + приход по документам − отгружено в газовозы + слито обратно на базу ± поправки.
 Остаток по замеру логист вносит вручную (при запуске и при инвентаризации) — с этого момента счёт идёт заново.
 Когда появятся датчики, их показания станут такими же «замерами».
 
 Отгрузка в газовозы:
-- на базе с весами АвтоВес — сама, по взвешиваниям: газ при выезде − газ при заезде (рейс весовой);
+- на базе с весами АвтоВес — сама, по взвешиваниям (см. gasflow);
 - на базе без весов — логист вносит вручную (машина, литры).
 Отвезено клиентам с базы: выгрузка относится к базе, где эта машина последний раз заливалась до выгрузки.
 """
@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+
+from .gasflow import Flow, move_kg
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS bases (
@@ -40,7 +42,7 @@ CREATE INDEX IF NOT EXISTS ix_base_moves ON base_moves(base_id, ts);
 """
 DEFAULT_BASES = ("Онуфриево", "Мотяково")
 DEFAULT_TANKS = {"Мотяково": (30000, 85000), "Онуфриево": (36000, 38000)}
-KINDS = {"receipt": "Приход", "count": "Остаток по замеру", "loading": "Отгрузка в газовоз", "adjust": "Поправка"}
+KINDS = {"receipt": "Приход", "count": "Остаток по замеру", "loading": "Отгрузка в газовоз", "return": "Слили с машины на базу", "adjust": "Поправка"}
 
 
 def init(db):
@@ -55,7 +57,7 @@ def init(db):
         # как ввели: количество и единицы (т / кг / л); фото накладной (путь в папке данных)
         # driver_id, op_id — загрузку на базе записал водитель из приложения (op_id не даёт задвоить при повторной отправке)
         for col, ddl in (("amount", "REAL"), ("unit", "TEXT NOT NULL DEFAULT ''"), ("photo", "TEXT NOT NULL DEFAULT ''"),
-                         ("driver_id", "INTEGER"), ("op_id", "TEXT")):
+                         ("driver_id", "INTEGER"), ("op_id", "TEXT"), ("kg", "REAL")):
             if col not in have:
                 db.conn.execute(f"ALTER TABLE base_moves ADD COLUMN {col} {ddl}")
         if not db.conn.execute("SELECT 1 FROM bases LIMIT 1").fetchone():
@@ -80,44 +82,54 @@ def tank_list(text) -> list[float]:
     return out
 
 
-def scale_loadings(db, density: float, start: str = "", end: str = "9999") -> list[dict]:
-    """Отгрузки на базе с весами: по каждому рейсу «заехал → уехал» — сколько газа залили в машину."""
-    base = db.q("SELECT id, name FROM bases WHERE scale=1 AND active=1 ORDER BY id LIMIT 1")
-    if not base:
-        return []
-    rows = db.q("SELECT id, plate, trailer, w2_ts, gas_in, gas_out FROM trips WHERE status<>'cancelled' "
-                "AND w2_ts IS NOT NULL AND gas_in IS NOT NULL AND gas_out IS NOT NULL AND w2_ts>=? AND w2_ts<=? "
-                "ORDER BY w2_ts", (start, end))
-    return [{"id": f"t{r['id']}", "base_id": base[0]["id"], "kind": "loading", "source": "scale", "ts": r["w2_ts"],
-             "plate": r["plate"], "trailer": r.get("trailer") or "",
-             "liters": round((r["gas_out"] - r["gas_in"]) / density), "kg": round(r["gas_out"] - r["gas_in"]),
-             "doc": "", "comment": "по весам"}
-            for r in rows]
+def scale_loadings(db, density: float, start: str = "", end: str = "9999", flow: Flow | None = None) -> list[dict]:
+    """Отгрузки на базе с весами: сколько газа залили в машину. Нет въезда, выезда или тары — расчётно (est)."""
+    return [x for x in (flow or Flow(db, density)).loads()[0] if start <= x["ts"] <= end]
 
 
-def manual_moves(db, start: str = "", end: str = "9999") -> list[dict]:
-    return [r | {"source": "manual"} for r in db.q(
-        "SELECT m.*, b.name AS base FROM base_moves m JOIN bases b ON b.id=m.base_id "
-        "WHERE m.deleted IS NULL AND m.ts>=? AND m.ts<=? ORDER BY m.ts", (start, end))]
+def manual_moves(db, start: str = "", end: str = "9999", density: float = 0.55, base_id: int | None = None) -> list[dict]:
+    """Записи по базам. Масса — как ввели; литры считаем из неё по нынешней плотности."""
+    rows = db.q("SELECT m.*, b.name AS base FROM base_moves m JOIN bases b ON b.id=m.base_id "
+                "WHERE m.deleted IS NULL AND m.ts>=? AND m.ts<=?" + (" AND m.base_id=?" if base_id else "") + " ORDER BY m.ts, m.id",
+                (start, end, base_id) if base_id else (start, end))
+    for r in rows:
+        kg = move_kg(r, density)
+        r.update(source="manual", kg_x=kg, kg=round(kg), liters=round(kg / density, 1))
+    return rows
 
 
-def base_state(db, b: dict, density: float, before: str = "", loads: list | None = None) -> dict:
-    """Остаток базы на момент before (не включая его; '' — сейчас): от последнего замера до этого момента."""
+def base_state(db, b: dict, density: float, before: str = "", loads: list | None = None, moves: list | None = None) -> dict:
+    """Остаток базы на момент before (не включая его; '' — сейчас): от последнего замера до этого момента.
+    Считаем в килограммах; литры — по плотности."""
     end = before or "9999"
     loads = scale_loadings(db, density) if loads is None else loads
-    count = db.q("SELECT * FROM base_moves WHERE base_id=? AND kind='count' AND deleted IS NULL AND ts<? "
-                 "ORDER BY ts DESC, id DESC LIMIT 1", (b["id"], end))
-    since = count[0]["ts"] if count else ""
-    moves = db.q("SELECT kind, liters FROM base_moves WHERE base_id=? AND deleted IS NULL AND kind<>'count' "
-                 "AND ts>? AND ts<?", (b["id"], since, end))
-    received = sum(m["liters"] for m in moves if m["kind"] == "receipt")
-    loaded = sum(m["liters"] for m in moves if m["kind"] == "loading")
-    adjust = sum(m["liters"] for m in moves if m["kind"] == "adjust")
+    moves = manual_moves(db, "", "9999", density, b["id"]) if moves is None else moves
+    counts = [m for m in moves if m["kind"] == "count" and m["ts"] < end]
+    count = counts[-1] if counts else None
+    since = count["ts"] if count else ""
+    kg = {"receipt": 0.0, "loading": 0.0, "return": 0.0, "adjust": 0.0}
+    for m in moves:
+        if m["kind"] != "count" and since < m["ts"] < end:
+            kg[m["kind"]] += m["kg_x"]
     if b["scale"]:
-        loaded += sum(x["liters"] for x in loads if since < x["ts"] < end and x["base_id"] == b["id"])
-    start = count[0]["liters"] if count else 0.0
-    return {"liters": round(start + received - loaded + adjust), "count": count[0] if count else None, "since": since,
-            "received": received, "loaded": loaded, "adjust": adjust}
+        kg["loading"] += sum(x["kg"] for x in loads if since < x["ts"] < end and x["base_id"] == b["id"])
+    total = (count["kg_x"] if count else 0.0) + kg["receipt"] - kg["loading"] + kg["return"] + kg["adjust"]
+    return {"liters": round(total / density), "kg": total, "count": count, "since": since, "received": kg["receipt"] / density,
+            "loaded": kg["loading"] / density, "returned": kg["return"] / density, "adjust": kg["adjust"] / density}
+
+
+def shortages(db, b: dict, density: float, loads: list, start: str = "", end: str = "9999", moves: list | None = None) -> list[dict]:
+    """Замеры базы за период: сколько должно было быть и сколько оказалось. Первый замер сравнивать не с чем."""
+    moves = manual_moves(db, "", "9999", density, b["id"]) if moves is None else moves
+    out = []
+    for m in moves:
+        if m["kind"] != "count" or not start <= m["ts"] <= end:
+            continue
+        s = base_state(db, b, density, m["ts"], loads, moves)
+        if s["count"]:
+            out.append({"ts": m["ts"], "base": b["name"], "must_t": round(s["kg"] / 1000, 3), "fact_t": round(m["kg_x"] / 1000, 3),
+                        "diff_t": round((m["kg_x"] - s["kg"]) / 1000, 3), "since": s["since"]})
+    return out
 
 
 def tonnes(liters, density: float) -> float | None:
@@ -142,6 +154,7 @@ def balances(db, density: float, only: set | None = None) -> dict:
                     "pct": pct, "liters": liters, "t": tonnes(liters, density),
                     "count_l": round(count["liters"]) if count else None, "count_ts": s["since"] or None,
                     "received_l": round(s["received"]), "loaded_l": round(s["loaded"]), "adjust_l": round(s["adjust"]),
+                    "returned_t": tonnes(s["returned"], density),
                     "received_t": tonnes(s["received"], density), "loaded_kg": round(s["loaded"] * density)})
     cap = sum(x["capacity_l"] or 0 for x in out)
     total = sum(x["liters"] for x in out)
@@ -156,33 +169,43 @@ def next_month(month: str) -> str:
 
 
 def month_report(db, density: float, month: str, only: set | None = None) -> dict:
-    """Отчёт за месяц в тоннах по каждой базе: остаток на начало, приход, отгружено в газовозы,
-    поправки и замеры, остаток на конец."""
+    """Отчёт за месяц в тоннах по каждой базе."""
     start, end = month + "-01", next_month(month) + "-01"
-    loads = scale_loadings(db, density)
-    out = []
+    r = period_report(db, density, start, end, only)
+    return {"month": month, "bases": r["bases"], "total": r["total"], "density": density}
+
+
+def period_report(db, density: float, start: str, end: str, only: set | None = None, flow: Flow | None = None) -> dict:
+    """Базы за период [start, end), т: было, приход, вернули с машин, отгружено, поправки, недостача при замере, осталось."""
+    loads = scale_loadings(db, density, flow=flow)
+    out, counts = [], []
+    t_ = lambda kg: round(kg / 1000, 3)      # noqa: E731
     for b in db.q("SELECT * FROM bases ORDER BY id"):
         if only is not None and b["id"] not in only:
             continue
-        moves = db.q("SELECT kind, liters FROM base_moves WHERE base_id=? AND deleted IS NULL AND ts>=? AND ts<?",
-                     (b["id"], start, end))
+        every = manual_moves(db, "", "9999", density, b["id"])
+        moves = [m for m in every if start <= m["ts"] < end]
         if not b["active"] and not moves:
             continue
-        a = base_state(db, b, density, start, loads)["liters"]
-        z = base_state(db, b, density, end, loads)["liters"]
-        received = sum(m["liters"] for m in moves if m["kind"] == "receipt")
-        loaded = sum(m["liters"] for m in moves if m["kind"] == "loading")
-        if b["scale"]:
-            loaded += sum(x["liters"] for x in loads if start <= x["ts"] < end and x["base_id"] == b["id"])
-        n_receipts = sum(1 for m in moves if m["kind"] == "receipt")
-        # всё, что не объясняется приходом и отгрузкой: поправки и разница по замерам
-        other = z - a - received + loaded
-        out.append({"id": b["id"], "name": b["name"], "start_t": tonnes(a, density), "received_t": tonnes(received, density),
-                    "loaded_t": tonnes(loaded, density), "other_t": tonnes(other, density), "end_t": tonnes(z, density),
-                    "start_l": a, "end_l": z, "receipts": n_receipts})
-    keys = ("start_t", "received_t", "loaded_t", "other_t", "end_t")
-    total = {k: round(sum(x[k] or 0 for x in out), 3) for k in keys}
-    return {"month": month, "bases": out, "total": total, "density": density}
+        first, last = base_state(db, b, density, start, loads, every), base_state(db, b, density, end, loads, every)
+        kg = {k: sum(m["kg_x"] for m in moves if m["kind"] == k) for k in ("receipt", "loading", "return", "adjust")}
+        mine = [x for x in loads if b["scale"] and start <= x["ts"] < end and x["base_id"] == b["id"]]
+        kg["loading"] += sum(x["kg"] for x in mine)
+        found = [c for c in shortages(db, b, density, loads, start, end, every) if c["ts"] < end]
+        counts += found
+        # всё, что не объясняется приходом и отгрузкой: поправки, разница по замерам и самый первый замер
+        other = last["kg"] - first["kg"] - kg["receipt"] - kg["return"] + kg["loading"]
+        out.append({"id": b["id"], "name": b["name"], "start_t": t_(first["kg"]), "received_t": t_(kg["receipt"]),
+                    "returned_t": t_(kg["return"]), "loaded_t": t_(kg["loading"]), "other_t": t_(other), "end_t": t_(last["kg"]),
+                    "adjust_t": t_(kg["adjust"]), "short_t": round(sum(c["diff_t"] for c in found), 3), "counts": len(found),
+                    "est_t": t_(sum(x["kg"] for x in mine if x["est"])), "known": first["count"] is not None,
+                    "counted": last["count"] is not None,
+                    # первый замер внутри периода: счёт пошёл от него
+                    "first_t": next((t_(m["kg_x"]) for m in moves if m["kind"] == "count"), None) if first["count"] is None else None,
+                    "start_l": first["liters"], "end_l": last["liters"], "receipts": sum(1 for m in moves if m["kind"] == "receipt")})
+    keys = ("start_t", "received_t", "returned_t", "loaded_t", "other_t", "adjust_t", "short_t", "end_t")
+    return {"bases": out, "counts": sorted(counts, key=lambda c: c["ts"], reverse=True),
+            "total": {k: round(sum(x[k] or 0 for x in out), 3) for k in keys}}
 
 
 def loading_events(db, density: float) -> list[dict]:
@@ -190,7 +213,7 @@ def loading_events(db, density: float) -> list[dict]:
     ev = [{"plate": x["plate"], "ts": x["ts"], "base_id": x["base_id"]}
           for x in scale_loadings(db, density) if x["liters"] > 0]
     ev += [{"plate": m["plate"], "ts": m["ts"], "base_id": m["base_id"]}
-           for m in manual_moves(db) if m["kind"] == "loading" and m["plate"]]
+           for m in manual_moves(db, density=density) if m["kind"] == "loading" and m["plate"]]
     ev.sort(key=lambda e: e["ts"])
     return ev
 
@@ -208,7 +231,7 @@ def month_stats(db, density: float, month: str) -> dict:
     def cell(base_id, day):
         return rows.setdefault(base_id, {}).setdefault(day, {"received": 0.0, "loaded": 0.0, "delivered": 0.0})
 
-    for m in manual_moves(db, start, end):
+    for m in manual_moves(db, start, end, density):
         if m["kind"] == "receipt":
             cell(m["base_id"], key(m["ts"]))["received"] += m["liters"]
         elif m["kind"] == "loading":

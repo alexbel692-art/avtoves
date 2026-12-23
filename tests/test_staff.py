@@ -66,7 +66,7 @@ def test_storekeeper_receipts_in_tonnes_and_month_report(env, tmp_path):
     code, raw = call(public, f"/api/logist/bases/month-report.xlsx?month={month}", token=tok, raw=True)
     from openpyxl import load_workbook
     ws = load_workbook(io.BytesIO(raw)).active
-    assert ws["A3"].value == "Мотяково" and ws["F3"].value == 26.2
+    assert ws["A3"].value == "Мотяково" and ws["G3"].value == 26.2
     full = call(public, f"/api/logist/bases/month-report?month={month}", token=logist)[1]
     assert {x["name"] for x in full["bases"]} == {"Мотяково", "Онуфриево"}
 
