@@ -37,6 +37,7 @@ async function staffSync(quiet) {
   staffBusy = false;
   // формы не перерисовываем, чтобы не потерять введённое
   if (!['st-receipt', 'm-plan'].includes(screen) && !overlay.childElementCount) render();
+  maybeTour();
 }
 
 function staffTop(back) {
@@ -75,6 +76,7 @@ function monthSwitcher() {
 }
 function moreScreen() {
   show(staffTop(), page('has-dock',
+    tourButton(),
     el('h2', null, 'Оформление'), themePicker(),
     el('h2', null, 'Учётная запись'),
     el('p', { class: 'hint' }, session.staff.name + ' · ' + (isStore() ? 'кладовщик' : 'механик')),

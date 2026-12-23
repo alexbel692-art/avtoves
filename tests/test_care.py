@@ -324,12 +324,13 @@ def test_scale_gas_disappears_after_day_close(env):
     assert card() == 20000
     # забыл закрыть: утренний выезд пропадает на следующий день, ночной рейс — нет
     day = datetime.combine(date.today(), datetime.min.time())
-    start = lambda h: ctx.db.x("UPDATE trips SET w2_ts=?", ((day + timedelta(hours=h)).isoformat(timespec="seconds"),))  # noqa: E731
+    iso = lambda t: t.isoformat(timespec="seconds")  # noqa: E731
+    start = lambda h: ctx.db.x("UPDATE trips SET w1_ts=?, w2_ts=?", (iso(day + timedelta(hours=h - 1)), iso(day + timedelta(hours=h))))  # noqa: E731
     start(8)
     assert ctx.road_now(P, day + timedelta(hours=23)) and not ctx.road_now(P, day + timedelta(hours=25))
     start(22)
     assert ctx.road_now(P, day + timedelta(hours=30)) and not ctx.road_now(P, day + timedelta(hours=35))
-    ctx.db.x("UPDATE trips SET w2_ts=?", (at.isoformat(timespec="seconds"),))
+    ctx.db.x("UPDATE trips SET w1_ts=?, w2_ts=?", (iso(at - timedelta(minutes=1)), iso(at)))
     assert card() == 20000
     assert call(public, "/api/app/sync", "POST", {"ops": [{"op_id": "c1", "type": "day_close", "at": datetime.now().astimezone().isoformat()}]}, drv)[1]["results"][0]["ok"]
     assert card() is None

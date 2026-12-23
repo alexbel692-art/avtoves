@@ -187,6 +187,20 @@ textarea { width: 100%; font: inherit; font-size: 17px; padding: 12px 14px; bord
 .notice { background: var(--warn-soft); color: #5a3205; padding: 12px 14px; border-radius: 14px; margin-bottom: 12px; }
 .error { color: var(--bad); font-weight: 600; margin-top: 10px; min-height: 1.2em; }
 .empty { color: var(--muted); padding: 10px 2px; }
+/* обзорный тур: затемнение с окном вокруг кнопки и карточка рядом */
+.tour { position: fixed; inset: 0; z-index: 30; overflow: hidden; }
+.tour-spot { position: absolute; border-radius: 18px; border: 3px solid #fff; box-shadow: 0 0 0 9999px rgba(10,14,18,.68); }
+.tour-spot.none { inset: 0; border: 0; border-radius: 0; box-shadow: none; background: rgba(10,14,18,.68); }
+.tour-card { position: absolute; left: 12px; right: 12px; max-width: 536px; margin: 0 auto; background: var(--paper); color: var(--ink); border-radius: 22px; padding: 14px 18px 18px; }
+.tour-card.mid { top: 50%; transform: translateY(-50%); }
+.tour-card h2 { font-size: 22px; margin: 2px 0 6px; }
+.tour-card p { margin: 0 0 14px; font-size: 18px; }
+.tour-top { display: flex; justify-content: space-between; align-items: center; min-height: 48px; color: var(--muted); }
+@media (max-height: 700px) { .tour-card { padding: 6px 16px 14px; } .tour-card h2 { font-size: 20px; } .tour-card p { font-size: 16px; margin-bottom: 10px; } .tour-chips li { padding: 4px 9px; font-size: 15px; } }
+#tour #tour-skip { box-shadow: none; width: auto; min-height: 48px; padding: 0 0 0 16px; border: 0; background: none; color: var(--muted); font-size: 17px; }
+.tour-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; padding: 0; list-style: none; counter-reset: n; }
+.tour-chips li { counter-increment: n; padding: 6px 12px; border-radius: 12px; border: 1px solid var(--line); font-weight: 700; }
+.tour-chips li::before { content: counter(n) '. '; color: var(--muted); }
 .dialog { position: fixed; inset: 0; z-index: 20; background: rgba(10,14,18,.55); display: flex; align-items: flex-end; justify-content: center; }
 .dialog > div { background: #fff; border-radius: 22px 22px 0 0; padding: 22px 18px calc(18px + env(safe-area-inset-bottom)); max-width: 560px; width: 100%; }
 .dialog p { font-size: 18px; }
@@ -299,6 +313,7 @@ article.plan-m .twin { margin-top:8px; } article.plan-m .parts { color:var(--ink
 <div id="overlay"></div>
 <script src="config.js"></script>
 <script src="staff.js"></script>
+<script src="tour.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

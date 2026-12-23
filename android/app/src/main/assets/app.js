@@ -286,6 +286,7 @@ async function sync(quiet) {
   if (quiet) updateLive();
   else if (screen === 'main' || screen === 'day' || screen === 'vehicle' || (screen === 'weigh' && !weighBusy && !weighResult)
     || (screen === 'issue' && !(document.getElementById('issue-text') || {}).value)) render();   // заявки: обновить «Ждёт связи» → «Ждёт» → ✅
+  maybeTour();
 }
 
 function enqueue(op) {
@@ -341,7 +342,7 @@ function fitBar() {
 window.addEventListener('resize', () => fitBar());
 
 function render() {
-  requestAnimationFrame(fitBar);
+  requestAnimationFrame(() => { fitBar(); tourPlace(); });
   clearInterval(pollTimer);
   pollTimer = null;
   if (!session) { renderLogin(); return; }
@@ -531,6 +532,7 @@ function renderDay() {
           el('div', { class: 'meta' }, r.plate + ' · ' + new Date(r.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
             + (r.pending ? '. Ждёт связи' : ''))))] : null,
       shiftCard(selectedDate),
+      tourButton(),
       el('h2', null, 'Оформление'), themePicker(),
       el('h2', null, 'Учётная запись'),
       el('button', { class: 'quiet', id: 'logout', onclick: logout }, 'Выйти из приложения')),
@@ -1333,6 +1335,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && se
 setInterval(() => { if (session && (session.staff || screen === 'main' || screen === 'day') && !overlay.childElementCount) sync(true); }, 60000);
 // Кнопка «Назад» Android вызывает эту функцию из MainActivity.
 window.avtovesBack = function () {
+  if (tour) { tourBack(); return true; }
   if (overlay.childElementCount) { overlay.replaceChildren(); return true; }
   if (session && screen !== 'main' && !weighBusy) { screen = 'main'; weighResult = null; render(); return true; }
   return false;
