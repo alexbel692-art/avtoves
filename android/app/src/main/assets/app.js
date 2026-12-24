@@ -168,8 +168,9 @@ function tankOf() {
   return tanks[data.trailer] || tanks[data.plate] || null;
 }
 function needsTrailer() {
-  return (me().kinds || {})[data.plate] === 'tractor';
+  return isTractor() && !data.box;            // везёт контейнер — прицеп-цистерна не нужна
 }
+const isTractor = () => (me().kinds || {})[data.plate] === 'tractor';
 
 // ----- сеть -----
 async function api(path, options) {
@@ -284,7 +285,7 @@ async function sync(quiet) {
   }
   syncing = false;
   if (quiet) updateLive();
-  else if (screen === 'main' || screen === 'day' || screen === 'vehicle' || (screen === 'weigh' && !weighBusy && !weighResult)
+  else if (screen === 'main' || screen === 'day' || screen === 'vehicle' || screen === 'containers' || (screen === 'weigh' && !weighBusy && !weighResult)
     || (screen === 'issue' && !(document.getElementById('issue-text') || {}).value)) render();   // заявки: обновить «Ждёт связи» → «Ждёт» → ✅
   maybeTour();
 }
@@ -356,6 +357,8 @@ function render() {
   else if (screen === 'refuel') renderRefuelForm();
   else if (screen === 'fuel') renderFuelForm();
   else if (screen === 'baseload') renderBaseLoadForm(false);
+  else if (screen === 'containers') renderContainers();
+  else if (screen === 'container') renderContainerForm();
   else if (screen === 'basereturn') renderBaseLoadForm(true);
   else if (screen === 'issue') renderIssueForm();
   else renderMain();
@@ -487,6 +490,7 @@ function renderMain() {
       tankCard(left, tank, orders),
       el('button', { class: 'daystrip', onclick: () => { selectedDate = localDate(); screen = 'day'; render(); } },
         el('span', null, 'Слито сегодня', el('small', null, 'выгрузок: ' + today.list.length + (refuelsFor(localDate()).total ? ' · долито газа ' + fmt(refuelsFor(localDate()).tonnes) + ' т' : ''))), el('b', null, el('span', { id: 'total' }, fmt(today.total)), ' л')),
+      boxStrip(),
       issueStrip(),
       orderList()),
     dock(false, el('div', { class: 'dock-row' },
@@ -834,6 +838,147 @@ function renderBaseLoadForm(back) {
     dock(true, el('button', { class: 'main', type: 'submit', form: 'baseload-form', id: 'save-baseload', disabled: !bases.length }, icon('check'), back ? 'Записать слив на базу' : 'Записать загрузку')));
 }
 
+// ----- танк-контейнеры: водитель тягача выбирает номер и отмечает, кто привёз или увёз
+let boxKind = 'in';
+// записи с учётом тех, что ещё не ушли на сервер
+function boxMoves() {
+  const sent = me().container_moves || [];
+  const known = new Set(sent.map((m) => m.op_id));
+  const gone = new Set(data.queue.filter((op) => op.type === 'container_delete').map((op) => op.id));
+  // новые — первыми; записи одной секунды остаются в том порядке, в каком их сделали
+  return data.queue.filter((op) => op.type === 'container' && !known.has(op.id)).reverse()
+    .map((op) => ({ op_id: op.id, number: op.number, kind: op.kind, base_id: op.base_id, base: op.base_label, driver: op.driver_name, plate: op.plate,
+      ts: localStamp(op.at), t: op.tonnes === null ? null : op.tonnes, mine: true, pending: true }))
+    .concat(sent.map((m) => ({ ...m, mine: m.by_driver_id === session.driver.id }))).filter((m) => !gone.has(m.op_id))
+    .sort((a, b) => (a.ts === b.ts ? 0 : a.ts < b.ts ? 1 : -1));
+}
+const localStamp = (iso) => { const d = new Date(iso); return localDate(d) + 'T' + d.toTimeString().slice(0, 8); };
+function boxes() {
+  const gone = new Set(data.queue.filter((op) => op.type === 'container_delete').map((op) => op.id));
+  const all = new Map((me().containers || []).map((c) => [c.number, { number: c.number, id: c.id, last: c.last && gone.has(c.last.op_id) ? null : c.last }]));
+  for (const m of boxMoves().reverse()) {
+    if (!all.has(m.number) && !m.pending) continue;            // убран логистом из списка
+    const c = all.get(m.number) || { number: m.number, last: null };
+    if (!c.last || c.last.ts <= m.ts) c.last = m;
+    all.set(m.number, c);
+  }
+  return [...all.values()].sort((a, b) => (a.number < b.number ? -1 : 1));
+}
+const boxPlace = (c) => (!c.last ? 'ещё не возили' : c.last.kind === 'in' ? 'база ' + c.last.base + ', привёз ' + c.last.driver : 'в пути, увёз ' + c.last.driver);
+const boxTime = (ts) => new Date(ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+function boxStrip() {
+  if (!isTractor() || !Array.isArray(me().containers)) return null;
+  const mine = boxes().filter((c) => c.last && c.last.kind === 'out' && c.last.driver === session.driver.name);
+  return el('button', { class: 'daystrip issue-strip', id: 'open-boxes', onclick: () => { screen = 'containers'; render(); } },
+    el('span', null, 'Контейнеры', el('small', null, mine.length ? 'за вами: ' + mine.map((c) => c.number).join(', ') : 'кто привёз, кто увёз')), el('b', null, icon('trip')));
+}
+function renderContainers() {
+  const list = boxes(), moves = boxMoves();
+  const open = (kind) => { boxKind = kind; screen = 'container'; render(); };
+  const drop = (m) => ask(`Удалить запись: ${m.number}, ${m.kind === 'in' ? 'привёз' : 'увёз'} ${m.driver}?`, 'Удалить', () => {
+    // саму запись из очереди не убираем: она могла уже уйти. Сервер примет её и сразу удалит
+    enqueue({ type: 'container_delete', id: m.op_id, label: m.number });
+    render(); sync();
+  });
+  show(
+    topBar(() => { screen = 'main'; render(); }),
+    page('has-dock',
+      el('h1', null, 'Контейнеры'), el('p', null),
+      list.length ? list.map((c) => el('article', { class: 'trip', 'data-box': c.number },
+        el('div', { class: 'top2' }, el('span', null, c.number), el('b', null, c.last && c.last.t !== null && c.last.t !== undefined ? (c.last.t ? fmt(c.last.t) + ' т' : 'пустой') : '')),
+        el('div', { class: 'meta' }, boxPlace(c) + (c.last ? ', ' + boxTime(c.last.ts) : ''))))
+        : el('p', { class: 'empty' }, 'Контейнеров пока нет. Нажмите «Привёз» и впишите номер.'),
+      moves.length ? el('h2', null, 'Кто привёз и кто увёз') : null,
+      moves.slice(0, 40).map((m) => el('article', { class: 'trip box-move' + (m.pending ? ' pending' : '') },
+        el('div', { class: 'top2' }, el('span', null, (m.kind === 'in' ? 'Привёз ' : 'Увёз ') + m.driver), el('b', null, m.number)),
+        el('div', { class: 'meta' }, boxTime(m.ts) + ', база ' + m.base + (m.t ? ', газ ' + fmt(m.t) + ' т' : m.t === 0 ? ', пустой' : '') + (m.pending ? '. Ждёт связи' : '')),
+        m.mine && m.ts.slice(0, 10) === localDate() ? el('div', { class: 'act' }, el('span', null), el('button', { class: 'small quiet', onclick: () => drop(m) }, 'Удалить')) : null))),
+    dock(true, el('div', { class: 'twin' },
+      el('button', { class: 'main', id: 'box-in', onclick: () => open('in') }, 'Привёз'),
+      el('button', { class: 'main', id: 'box-out', onclick: () => open('out') }, 'Увёз'))));
+}
+// контрольная цифра в номере контейнера (ISO 6346): ловит опечатку в одной букве или цифре
+function boxNumberOk(n) {
+  if (!/^[A-Z]{4}\d{7}$/.test(n)) return true;
+  let sum = 0;
+  for (let i = 0; i < 10; i++) {
+    const c = n.charCodeAt(i);
+    const v = c < 58 ? c - 48 : (c - 55) + Math.floor((c - 56) / 10);
+    sum += v * 2 ** i;
+  }
+  return sum % 11 % 10 === Number(n[10]);
+}
+const boxNorm = (v) => v.toUpperCase().replace(/[АВЕКМНОРСТУХ]/g, (c) => 'ABEKMHOPCTYX'['АВЕКМНОРСТУХ'.indexOf(c)]).replace(/[^0-9A-ZЁА-Я]/g, '');
+function renderContainerForm() {
+  const come = boxKind === 'in';
+  const bases = me().bases || [];
+  const error = el('div', { class: 'error', role: 'alert', id: 'box-error' });
+  const base = el('select', { id: 'box-base' }, bases.map((b) => el('option', { value: b.id }, b.name)));
+  const pick = el('select', { id: 'box-number' });
+  const own = el('input', { id: 'box-new', maxlength: 20, autocapitalize: 'characters', autocomplete: 'off', placeholder: 'например, TCNU 123456 7' });
+  const ownHint = el('p', { class: 'hint', id: 'box-hint' });
+  const ownWrap = el('div', null, el('label', { for: 'box-new' }, 'Номер контейнера'), own, ownHint);
+  const who = el('select', { id: 'box-driver' }, el('option', { value: session.driver.id }, session.driver.name + ' (я)'),
+    (me().colleagues || []).map((c) => el('option', { value: c.id }, c.name)));
+  const gas = el('input', { id: 'box-tonnes', inputmode: 'none', autocomplete: 'off', class: 'big-num' });
+  const quick = el('div');
+  const comment = el('input', { id: 'box-comment', maxlength: 200 });
+  // увозят то, что стоит на этой базе; привозят то, чего на ней ещё нет
+  const fill = () => {
+    const here = (c) => !!c.last && c.last.kind === 'in' && String(c.last.base_id) === base.value;
+    const all = boxes();
+    const fit = all.filter((c) => here(c) !== come), rest = all.filter((c) => here(c) === come);
+    const opt = (c) => el('option', { value: c.number }, c.number);
+    pick.replaceChildren(el('option', { value: '' }, 'Выберите номер'), ...fit.map(opt),
+      ...(rest.length ? [el('optgroup', { label: come ? 'Уже стоят на этой базе' : 'Числятся в другом месте' }, rest.map(opt))] : []),
+      el('option', { value: '+' }, 'Другой номер…'));
+    if (!all.length) pick.value = '+';
+    changed();
+  };
+  const changed = () => {
+    error.textContent = '';
+    ownWrap.hidden = pick.value !== '+';
+    const c = boxes().find((x) => x.number === pick.value);
+    const t = c && c.last ? c.last.t : null;
+    quick.replaceChildren(numberPad(gas, [['Пустой', 0, 'box-empty']].concat(t ? [[(c.last.kind === 'in' ? 'Как привезли: ' : 'Как увезли: ') + fmt(t) + ' т', t, 'box-same']] : []), [['−1 т', -1], ['+1 т', 1], ['−0,1', -0.1], ['+0,1', 0.1]]));
+  };
+  base.addEventListener('change', fill);
+  pick.addEventListener('change', changed);
+  own.addEventListener('input', () => { error.textContent = ''; ownHint.textContent = boxNumberOk(boxNorm(own.value)) ? '' : 'Похоже на опечатку: сверьте номер с контейнером.'; });
+  gas.addEventListener('input', () => { error.textContent = ''; });
+  const form = el('form', {
+    id: 'box-form',
+    onsubmit: (event) => {
+      event.preventDefault();
+      const b = bases.find((x) => String(x.id) === base.value);
+      const number = pick.value === '+' ? boxNorm(own.value) : pick.value;
+      const raw = gas.value.replace(',', '.').trim(), t = raw === '' ? null : Number(raw);
+      if (!b) { error.textContent = 'Выберите базу.'; return; }
+      if (!number) { error.textContent = 'Выберите номер контейнера.'; return; }
+      if (number.length < 4 || number.length > 15 || !/\d/.test(number)) { error.textContent = 'Проверьте номер: от 4 до 15 букв и цифр.'; return; }
+      if (t !== null && !(t >= 0 && t <= 40)) { error.textContent = 'Газ в контейнере: от 0 до 40 т.'; return; }
+      const mine = who.value === String(session.driver.id);
+      enqueue({ type: 'container', id: uuid(), number, kind: boxKind, base_id: b.id, base_label: b.name, driver_id: Number(who.value),
+        driver_name: mine ? session.driver.name : who.selectedOptions[0].textContent, plate: mine ? data.plate : '', tonnes: t, comment: comment.value.trim(), at: new Date().toISOString() });
+      screen = 'containers';
+      toast('Записано: ' + number + (come ? ' привезён' : ' увезён'));
+      render();
+      sync();
+    },
+  },
+  bases.length ? [el('label', { for: 'box-base' }, come ? 'На какую базу привезли' : 'С какой базы увезли'), base] : el('p', { class: 'hint' }, 'Логист ещё не добавил базы.'),
+  el('label', { for: 'box-number' }, 'Контейнер'), pick, ownWrap,
+  el('label', { for: 'box-driver' }, come ? 'Кто привёз' : 'Кто увёз'), who,
+  el('label', { for: 'box-tonnes' }, 'Сколько газа в контейнере, тонн'), gas,
+  el('p', { class: 'hint' }, 'Не знаете — оставьте пустым: посчитаем по весам, если контейнер взвешивали, или укажет логист.'),
+  quick, el('label', { for: 'box-comment' }, 'Комментарий, если нужен'), comment, error);
+  fill();
+  show(
+    topBar(() => { screen = 'containers'; render(); }),
+    page('solo', el('h1', null, come ? 'Привёз контейнер' : 'Увёз контейнер'), form),
+    dock(true, el('button', { class: 'main', type: 'submit', form: 'box-form', id: 'save-box', disabled: !bases.length }, icon('check'), 'Записать')));
+}
+
 function renderFuelForm() {
   const error = el('div', { class: 'error', role: 'alert', id: 'fuel-error' });
   const liters = el('input', { id: 'fuel-liters', inputmode: 'none', autocomplete: 'off', class: 'big-num' });
@@ -948,6 +1093,8 @@ function describeOp(op) {
   if (op.type === 'issue') return `Механику: ${op.plate}, «${op.text.slice(0, 40)}»`;
   if (op.type === 'base_load') return `Загрузка на базе ${op.base_label}, ${op.tonnes ? fmt(op.tonnes) + ' т' : fmt(op.kg) + ' кг'}`;
   if (op.type === 'base_return') return `Слив на базу ${op.base_label}, ${fmt(op.tonnes)} т`;
+  if (op.type === 'container') return `Контейнер ${op.number}: ${op.kind === 'in' ? 'привёз' : 'увёз'} ${op.driver_name}`;
+  if (op.type === 'container_delete') return `Удаление записи о контейнере ${op.label}`;
   return `Удаление выгрузки ${op.label}`;
 }
 
@@ -968,6 +1115,7 @@ function renderVehicle() {
   const choose = (kind, value) => {
     data[kind] = value;
     if (kind === 'plate' && (m.kinds || {})[value] !== 'tractor') data.trailer = '';
+    data.box = false;
     data.picked = true;
     saveData();
     render();
@@ -987,7 +1135,9 @@ function renderVehicle() {
         : el('p', { class: 'empty' }, 'Списка машин пока нет. Нужна связь с сервером, а машины добавляет весовщик в справочник ТС.'),
       data.plate && m.trailers.length ? [el('h2', null, needsTrailer() ? 'Какой прицеп подцепили?' : 'Прицеп, если есть'),
         list('trailer', m.trailers),
-        data.trailer ? el('button', { class: 'quiet', id: 'no-trailer', onclick: () => choose('trailer', '') }, 'Без прицепа') : null] : null),
+        data.trailer ? el('button', { class: 'quiet', id: 'no-trailer', onclick: () => choose('trailer', '') }, 'Без прицепа') : null] : null,
+      isTractor() && Array.isArray(m.containers) && !data.trailer ? el('button', { class: 'pick' + (data.box ? ' on' : ''), id: 'with-box', onclick: () => { data.box = !data.box; saveData(); render(); } },
+        'Везу контейнер, без прицепа-цистерны', data.box ? icon('check') : null) : null),
     ready ? dock(true, el('button', { class: 'main', id: 'vehicle-done', onclick: () => { screen = 'main'; render(); } }, icon('check'), 'Готово')) : null,
   );
 }
@@ -1028,7 +1178,7 @@ function renderWeigh() {
     error.textContent = 'Ждём, пока вес успокоится…';
     try {
       weighResult = await authed('/api/app/weigh', {
-        method: 'POST', timeout: 45000, body: { plate: data.plate, trailer: data.trailer, direction },
+        method: 'POST', timeout: 45000, body: { plate: data.plate, trailer: data.trailer, direction, container: !!data.box },
       });
       weighBusy = false;
       render();
@@ -1294,6 +1444,7 @@ function closeDay() {
     enqueue({ type: 'day_close', at, plate: data.plate });
     data.plate = '';
     data.trailer = '';
+    data.box = false;
     data.picked = false;
     data.dayClosed = at;
     if (data.me) { data.me.assigned = null; data.me.road = null; }
@@ -1351,8 +1502,8 @@ setTimeout(() => checkUpdate(true), 1500);
 setInterval(() => checkUpdate(false), 30 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(false); });
 window.addEventListener('online', () => sync());
-document.addEventListener('visibilitychange', () => { if (!document.hidden && session && (session.staff || screen === 'main' || screen === 'day')) sync(); });
-setInterval(() => { if (session && (session.staff || screen === 'main' || screen === 'day') && !overlay.childElementCount) sync(true); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && session && (session.staff || screen === 'main' || screen === 'day' || screen === 'containers')) sync(); });
+setInterval(() => { if (session && (session.staff || screen === 'main' || screen === 'day' || screen === 'containers') && !overlay.childElementCount) sync(true); }, 60000);
 // Кнопка «Назад» Android вызывает эту функцию из MainActivity.
 window.avtovesBack = function () {
   if (tour) { tourBack(); return true; }

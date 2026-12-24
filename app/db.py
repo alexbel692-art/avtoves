@@ -182,6 +182,12 @@ class DB:
         if tare is None or force:
             tare = self.combo_tare(t["plate"], t.get("trailer") or "")
             tare_fuel = self.tare_fuel(t["plate"])
+        # на машине контейнер: вес минус тара — это контейнер с газом, а не газ в её цистерне (см. containers)
+        from . import containers
+        boxes = containers.carried(self).get(t["plate"])
+        tank = t.get("trailer") and (self.vehicle(t["trailer"]) or {}).get("tank_l")
+        if boxes and not tank and (containers.aboard(boxes, t["w1_ts"]) or containers.aboard(boxes, t["w2_ts"])):
+            tare = None
         if not tare:
             self.x("UPDATE trips SET gas_tare=NULL,gas_in=NULL,gas_out=NULL WHERE id=?", (tid,))
             return

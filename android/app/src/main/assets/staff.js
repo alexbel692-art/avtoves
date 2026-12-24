@@ -124,7 +124,7 @@ function storeMain() {
         : el('p', { class: 'hint' }, 'Логист ещё не отметил ваши базы. Позвоните ему.'),
       el('h2', null, 'Последние приходы'),
       receipts.length ? receipts.map((m) => el('article', { class: 'trip', 'data-move': m.id },
-        el('div', { class: 'top2' }, el('span', null, m.base), el('b', null, '+' + T3(m.t))),
+        el('div', { class: 'top2' }, el('span', null, m.base), el('b', null, (m.t > 0 ? '+' : '') + T3(m.t))),
         el('div', { class: 'meta' }, new Date(m.ts).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
           + (m.doc ? ' · накладная ' + m.doc : '') + (m.photo ? ' · есть фото' : '') + (m.comment ? '. ' + m.comment : '')),
         m.mine ? el('div', { class: 'act' }, el('span', null), el('button', { class: 'small quiet', onclick: () => del(m) }, 'Удалить')) : null))

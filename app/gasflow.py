@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from . import containers
+
 EST_DAYS = 7            # предыдущее взвешивание старше — расчёту не верим
 EST_MIN_KG = 300        # меньше — погрешность весов, топливо, люди в кабине
 
@@ -31,6 +33,8 @@ class Flow:
         has = {r["name"] for r in db.q("SELECT name FROM sqlite_master WHERE type='table'")}
         self.fuel_dens = db.fuel_settings()[0]
         fuel = {r["weighing_id"]: r["liters"] for r in db.q("SELECT weighing_id, liters FROM weigh_fuel")} if "weigh_fuel" in has else {}
+        boxes = containers.carried(db)                       # перевозки контейнеров: их вес — не газ в цистерне машины
+        tanks = {v["plate"] for v in db.q("SELECT plate FROM vehicles WHERE tank_l IS NOT NULL")} if boxes else set()
         self.weighs: dict[str, list[dict]] = {}
         self.trips: list[tuple[dict, dict]] = []             # «заехал → уехал» одним рейсом
         for t in db.q("SELECT t.*, a.kind AS k1, a.trailer AS tr1, b.kind AS k2, b.trailer AS tr2 FROM trips t "
@@ -38,8 +42,9 @@ class Flow:
                       "WHERE t.status<>'cancelled' AND t.plate<>'' AND t.w1_ts IS NOT NULL ORDER BY t.w1_ts, t.id"):
             def ev(n, role, gas):
                 f = t.get(f"fuel{n}_l")
-                return {"wid": t[f"w{n}_id"], "trip": t["id"], "plate": t["plate"], "ts": t[f"w{n}_ts"], "w": t[f"w{n}"],
-                        "trailer": t[f"tr{n}"] or t.get("trailer") or "", "role": role, "gas": gas, "kind": t[f"k{n}"] or "",
+                trailer = t[f"tr{n}"] or t.get("trailer") or ""
+                return {"box": trailer not in tanks and containers.aboard(boxes.get(t["plate"]), t[f"w{n}_ts"]), "wid": t[f"w{n}_id"], "trip": t["id"], "plate": t["plate"], "ts": t[f"w{n}_ts"], "w": t[f"w{n}"],
+                        "trailer": trailer, "role": role, "gas": gas, "kind": t[f"k{n}"] or "",
                         "fuel": f if f is not None else fuel.get(t[f"w{n}_id"])}
             only_out = t["w2_id"] is None and t["k1"] == "departure"        # взвесился только на выезде
             first = ev(1, "departure" if only_out else "arrival", t["gas_in"])
@@ -104,6 +109,8 @@ class Flow:
 
         for a, b in self.trips:
             gas = self.gas_plates & {a["plate"], a["trailer"], b["trailer"]}
+            if a["box"] or b["box"]:
+                continue
             if a["gas"] is not None and b["gas"] is not None:
                 kg, comment = b["gas"] - a["gas"], "по весам"
             elif not gas or not (a["kind"] == "arrival" and b["kind"] == "departure"):
@@ -124,6 +131,8 @@ class Flow:
                 out_only = e["role"] == "departure" and not (prev and prev["trip"] == e["trip"])
                 in_again = e["role"] == "arrival" and prev is not None and prev["role"] == "arrival" and prev["kind"] == "arrival"
                 if not out_only and not in_again:
+                    continue
+                if e["box"] or prev and prev["box"]:
                     continue
                 old = prev and prev["ts"] < (datetime.fromisoformat(e["ts"]) - timedelta(days=EST_DAYS)).isoformat(timespec="seconds")
                 if not prev or old or prev["trailer"] != e["trailer"]:

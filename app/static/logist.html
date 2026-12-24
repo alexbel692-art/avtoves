@@ -875,7 +875,7 @@ async function render() {
     // Администратор — отдельный пользователь: только пользователи и подключения. У логиста и менеджера их нет.
     const stockRole = me.role === 'stock';
     const groups = stockRole
-      ? [['', [['bases', 'Остатки на базах'], ['balance', 'Баланс газа'], ['monthrep', 'Отчёт за месяц, т'], ['gascar', 'Газ по машинам'], ['dayrep', 'Отчёт за день'], ['fuel', 'Топливо по машинам']]], ['Настройки', [['logists', 'Мой пароль']]]]
+      ? [['', [['bases', 'Остатки на базах'], ['balance', 'Баланс газа'], ['containers', 'Контейнеры'], ['monthrep', 'Отчёт за месяц, т'], ['gascar', 'Газ по машинам'], ['dayrep', 'Отчёт за день'], ['fuel', 'Топливо по машинам']]], ['Настройки', [['logists', 'Мой пароль']]]]
       : me.role === 'storekeeper'
       ? [['', [['bases', 'Приход и остатки'], ['monthrep', 'Отчёт за месяц, т']]], ['Настройки', [['logists', 'Мой пароль']]]]
       : me.role === 'mechanic'
@@ -887,7 +887,7 @@ async function render() {
       : manager
         ? [['', [['home', 'Сводка'], ['notices', badge], ['report', 'Выгрузки']]], ['Настройки', [['logists', 'Мой пароль']]]]
         : [['Работа', [['today', 'Сегодня'], ['dispatch', 'Диспетчерская'], ['requests', 'Заявки amoCRM'], ['orders', 'Заказы'], ['notices', badge], ['map', 'Карта']]],
-          ['Газ', [['bases', 'Базы и остатки'], ['balance', 'Баланс газа'], ['monthrep', 'Базы за месяц, т'], ['gascar', 'Газ по машинам'], ['refuels', 'Дозаправки газом'], ['weighings', 'Взвешивания'], ['legs', 'Сверка с весами']]],
+          ['Газ', [['bases', 'Базы и остатки'], ['balance', 'Баланс газа'], ['containers', 'Контейнеры'], ['monthrep', 'Базы за месяц, т'], ['gascar', 'Газ по машинам'], ['refuels', 'Дозаправки газом'], ['weighings', 'Взвешивания'], ['legs', 'Сверка с весами']]],
           ['Машины', [['parts', 'Ремонт и запчасти'], ['docs', 'Документы машин'], ['fuel', 'Топливо по машинам'], ['assignments', 'История назначений']]],
           ['Отчёты', [['home', 'Сводка'], ['dayrep', 'Отчёт за день'], ['report', 'Выгрузки'], ['audit', 'Журнал изменений']]],
           ['Настройки', [['logists', 'Мой пароль']]]];      // раздел «Клиенты» пока скрыт
@@ -927,7 +927,7 @@ async function render() {
           el('span', { class: 'nm' }, el('b', null, me.name || me.login),
             el('button', { id: 'logout', onclick: logout }, 'Выйти (' + me.login + ')')),
           el('button', { class: 'out', 'aria-label': 'Выйти', title: 'Выйти', onclick: logout }, navIcon('logout', 'bi')))));
-    const body = await ({ home: renderHome, notices: renderNotices, map: renderMap, orders: renderOrders, requests: renderRequests, bases: renderBases, gascar: renderGasCar, balance: renderBalance, today: renderToday, dispatch: renderDispatch, search: renderSearch, refuels: renderRefuels, amocrm: renderAmo, report: renderReport, legs: renderLegs, weighings: renderWeighings, clients: renderClients, drivers: renderDrivers, logists: renderLogists, stavtrack: renderStavtrack, routing: renderRouting, driverapp: renderDriverApp, assignments: renderAssignments, dayrep: renderDayRep, monthrep: renderMonthRep, garage: renderGarage, parts: renderParts, fuel: renderFuel, docs: renderDocs, audit: renderAudit, backups: renderBackups })[tab]();
+    const body = await ({ home: renderHome, notices: renderNotices, map: renderMap, orders: renderOrders, requests: renderRequests, bases: renderBases, gascar: renderGasCar, balance: renderBalance, containers: renderContainers, today: renderToday, dispatch: renderDispatch, search: renderSearch, refuels: renderRefuels, amocrm: renderAmo, report: renderReport, legs: renderLegs, weighings: renderWeighings, clients: renderClients, drivers: renderDrivers, logists: renderLogists, stavtrack: renderStavtrack, routing: renderRouting, driverapp: renderDriverApp, assignments: renderAssignments, dayrep: renderDayRep, monthrep: renderMonthRep, garage: renderGarage, parts: renderParts, fuel: renderFuel, docs: renderDocs, audit: renderAudit, backups: renderBackups })[tab]();
     if (run !== renderCount) return;
     view.className = 'app';
     // шапка с картинкой: заголовок и пояснение страницы поверх
@@ -1494,6 +1494,7 @@ function clipArt() {
 
 // ----- иконки меню (контур, 24×24)
 const NAV_ICONS = {
+  containers: 'M3 7h18v10H3zM7 7v10M11 7v10M15 7v10M6 17v2.5M18 17v2.5',
   balance: 'M4 7h16M4 12h16M4 17h10M17 15v5M14.5 17.5h5',
   today: 'M3 11.5 12 4l9 7.5M5.5 10v10h13V10', dispatch: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.3 3.3 0 0 1 0 6.4M18 14a5.8 5.8 0 0 1 3.5 6',
   requests: 'M4 5h16v14H4zM4 10h16M9 14h6', notices: 'M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 20a2 2 0 0 0 4 0',
@@ -2614,9 +2615,9 @@ async function renderBases() {
           el('tbody', null, r.moves.map((m) => el('tr', { 'data-move': m.id }, el('td', null, when(m.ts)), el('td', null, m.base), el('td', null, r.kinds[m.kind] + (m.source === 'scale' ? (m.est ? ' (расчётно)' : ' (весы)') : '')),
             el('td', null, m.plate + (m.trailer ? ' + ' + m.trailer : '')),
             // приход и отгрузка в газовоз — тонны; литры мелко
-            el('td', { class: 'num qty' }, (m.kind === 'loading' ? (m.t < 0 ? '' : '−') : m.kind === 'receipt' || m.kind === 'return' ? '+' : '') + T(m.kind === 'loading' ? Math.abs(m.kg / 1000) : m.t), el('small', null, fmt(m.liters) + ' л')),
+            el('td', { class: 'num qty' }, (m.kind === 'loading' ? (m.t < 0 ? '' : '−') : (m.kind === 'receipt' && m.t > 0) || m.kind === 'return' ? '+' : '') + T(m.kind === 'loading' ? Math.abs(m.kg / 1000) : m.t), el('small', null, fmt(m.liters) + ' л')),
             el('td', null, m.doc, m.photo ? el('a', { class: 'doc-photo', href: `/api/logist/base-doc/${m.id}?t=${encodeURIComponent(token)}`, target: '_blank', rel: 'noopener' }, ' фото') : null), el('td', null, m.created_by && store ? m.comment : [m.comment, m.created_by && m.source === 'manual' ? el('small', { class: 'by' }, ' · ' + m.created_by) : null]),
-            el('td', null, (canEdit && m.source === 'manual') || (store && m.mine) ? el('button', { onclick: () => confirmBox(`Удалить запись: ${r.kinds[m.kind]}, ${m.base}, ${T(m.kind === 'loading' ? m.kg / 1000 : m.t)}?`, 'Удалить', () => api('/api/logist/bases/moves/' + m.id, 'DELETE')) }, 'Удалить') : null))))))
+            el('td', null, (canEdit && m.source === 'manual' && !String(m.op_id || '').startsWith('cont:')) || (store && m.mine) ? el('button', { onclick: () => confirmBox(`Удалить запись: ${r.kinds[m.kind]}, ${m.base}, ${T(m.kind === 'loading' ? m.kg / 1000 : m.t)}?`, 'Удалить', () => api('/api/logist/bases/moves/' + m.id, 'DELETE')) }, 'Удалить') : null))))))
           : el('p', { class: 'empty' }, 'Записей нет.'))),
     gasLegend());
 }
@@ -2695,6 +2696,68 @@ function fleetBlock(fleet, basesTotal) {
 const gasLegend = () => el('div', { class: 'card legend' }, el('b', null, 'Состояния заполнения газгольдеров'),
   [['#ff4d5e', 'Низкий', '0–30 %'], ['#22d3ee', 'Нормальный', '30–70 %'], ['#2fd27a', 'Высокий', '70–100 %']].map(([c, t, r]) =>
     el('span', { class: 'li' }, el('i', { style: `background:${c};color:${c}` }), el('span', null, el('b', null, t), el('small', null, r)))));
+
+// ----- танк-контейнеры: где стоит каждый, кто привёз, кто увёз
+let contPick = '';
+async function renderContainers() {
+  const r = await api('/api/logist/containers');
+  const can = me.role === 'logist';
+  const drivers = [{ value: '', label: 'Выберите' }].concat(r.drivers.map((d) => ({ value: d.id, label: d.name })));
+  const now = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const gas = (m) => (m.t === null ? el('span', { class: 'bad' }, 'не указан') : [T(m.t), m.src === 'scale' ? el('small', { style: 'display:block' }, 'по весам') : null]);
+  const edit = (c) => form(c ? 'Контейнер ' + c.number : 'Новый контейнер', [
+    { name: 'number', label: 'Номер', value: c ? c.number : '', maxlength: 20 },
+    { name: 'tare', label: 'Вес пустого, кг (с табличек контейнера, TARE)', value: c && c.tare ? c.tare : '', inputmode: 'decimal' },
+    { name: 'tank_l', label: 'Объём, литров', value: c && c.tank_l ? c.tank_l : '', inputmode: 'decimal' },
+    { name: 'note', label: 'Примечание', value: c ? c.note : '', maxlength: 200 },
+  ], 'Сохранить', (v) => api('/api/logist/containers', 'POST', { ...v, id: c ? c.id : null }));
+  const move = () => form('Записать перевозку', [
+    { name: 'container_id', label: 'Контейнер', value: '', options: [{ value: '', label: 'Выберите' }].concat(r.containers.map((c) => ({ value: c.id, label: c.number }))) },
+    { name: 'kind', label: 'Что сделали', value: 'in', options: [{ value: 'in', label: 'Привезли на базу' }, { value: 'out', label: 'Увезли с базы' }] },
+    { name: 'base_id', label: 'База', value: r.bases.length ? r.bases[0].id : '', options: r.bases.map((b) => ({ value: b.id, label: b.name })) },
+    { name: 'driver_id', label: 'Кто привёз или увёз', value: '', options: drivers },
+    { name: 'ts', label: 'Когда', type: 'datetime-local', value: now },
+    { name: 'tonnes', label: 'Газ в контейнере, тонн (0 — пустой; не знаете — оставьте пустым)', inputmode: 'decimal' },
+    { name: 'comment', label: 'Комментарий', maxlength: 200 },
+  ], 'Записать', (v) => {
+    if (!v.container_id) throw new Error('Выберите контейнер');
+    return api('/api/logist/container-moves', 'POST', { ...v, container_id: Number(v.container_id), base_id: Number(v.base_id), driver_id: Number(v.driver_id) || null });
+  });
+  const fix = (m) => form(`${m.number}: ${m.kind === 'in' ? 'привёз' : 'увёз'}, ${when(m.ts)}`, [
+    { name: 'driver_id', label: m.kind === 'in' ? 'Кто привёз' : 'Кто увёз', value: m.driver_id, options: drivers },
+    { name: 'tonnes', label: 'Газ в контейнере, тонн (0 — пустой)', value: m.t === null ? '' : m.t, inputmode: 'decimal' },
+  ], 'Сохранить', (v) => api('/api/logist/container-moves/' + m.id, 'PATCH', { driver_id: Number(v.driver_id) || null, tonnes: v.tonnes }));
+  const here = r.containers.filter((c) => c.last && c.last.kind === 'in'), road = r.containers.filter((c) => c.last && c.last.kind === 'out');
+  const list = r.moves.filter((m) => !contPick || String(m.container_id) === contPick);
+  const blank = r.moves.filter((m) => m.t === null).length;
+  const days = (ts) => Math.max(0, Math.round((new Date(today) - new Date(ts.slice(0, 10))) / 86400000));
+  return el('div', null,
+    el('p', { class: 'note' }, 'Где стоит каждый контейнер, кто его привёз и кто увёз. Газ привезённого контейнера прибавляется к остатку базы, при увозе остаток в нём вычитается.'),
+    can ? el('div', { class: 'controls page-ctl' }, el('button', { class: 'primary', id: 'cont-move', disabled: !r.containers.length, onclick: move }, 'Записать перевозку'), el('button', { id: 'cont-add', onclick: () => edit(null) }, 'Добавить контейнер')) : null,
+    el('div', { class: 'kpis' }, kpiBox('На базах', String(here.length)), kpiBox('В пути', String(road.length), road.map((c) => c.number).slice(0, 3).join(', ')),
+      kpiBox('Газ не указан', String(blank), blank ? 'записей: газ в остаток базы не попал' : 'везде указан', 'cont-blank')),
+    el('section', { class: 'card l-card' }, el('div', { class: 'card-h' }, el('h2', null, 'Где контейнеры')),
+      r.containers.length ? el('div', { class: 'scroll tight' }, el('table', { id: 'cont-list' },
+        el('thead', null, el('tr', null, ['Номер', 'Где', 'Кто и когда'].map((t) => el('th', null, t)), ['Газ', 'Пустой, кг', 'Объём, л'].map((t) => el('th', { class: 'num' }, t)), can ? el('th') : null)),
+        el('tbody', null, r.containers.map((c) => el('tr', { 'data-cont': c.number },
+          el('td', null, el('b', null, c.number), c.ok ? null : el('small', { class: 'bad', style: 'display:block' }, 'проверьте номер: не сходится контрольная цифра'), c.note ? el('small', { style: 'display:block' }, c.note) : null),
+          el('td', null, !c.last ? 'ещё не возили' : c.last.kind === 'in' ? 'База ' + c.last.base : 'В пути', c.last && c.last.kind === 'in' && days(c.last.ts) ? el('small', { style: 'display:block' }, 'стоит дней: ' + days(c.last.ts)) : null),
+          el('td', null, c.last ? [(c.last.kind === 'in' ? 'привёз ' : 'увёз ') + c.last.driver, el('small', { style: 'display:block' }, when(c.last.ts) + (c.last.plate ? ', ' + c.last.plate : ''))] : '—'),
+          el('td', { class: 'num' }, c.last ? gas(c.last) : '—'), el('td', { class: 'num' }, c.tare ? fmt(c.tare) : '—'), el('td', { class: 'num' }, c.tank_l ? fmt(c.tank_l) : '—'),
+          can ? el('td', null, el('button', { onclick: () => edit(c) }, 'Изменить'), ' ', el('button', { onclick: () => confirmBox(`Убрать контейнер ${c.number} из списка? История останется.`, 'Убрать', () => api('/api/logist/containers/' + c.id, 'DELETE')) }, 'Убрать')) : null)))))
+        : el('p', { class: 'empty' }, 'Контейнеров пока нет. Добавьте их здесь, или водитель впишет номер в приложении.')),
+    el('section', { class: 'card l-card' }, el('div', { class: 'card-h' }, el('h2', null, 'Кто привёз и кто увёз'),
+      el('select', { id: 'cont-pick', 'aria-label': 'Контейнер', onchange: (e) => { contPick = e.target.value; render(); } }, el('option', { value: '' }, 'Все контейнеры'),
+        r.containers.map((c) => el('option', { value: c.id, selected: String(c.id) === contPick }, c.number)))),
+      list.length ? el('div', { class: 'scroll tight' }, el('table', { id: 'cont-moves' },
+        el('thead', null, el('tr', null, ['Время', 'Контейнер', 'Что', 'Водитель', 'База'].map((t) => el('th', null, t)), el('th', { class: 'num' }, 'Газ'), can ? el('th') : null)),
+        el('tbody', null, list.map((m) => el('tr', { 'data-move': m.id }, el('td', null, when(m.ts)), el('td', null, el('b', null, m.number)),
+          el('td', null, el('span', { class: 'badge ' + (m.kind === 'in' ? 'b-done' : 'b-go') }, m.kind === 'in' ? 'Привёз' : 'Увёз')),
+          el('td', null, m.driver, el('small', { style: 'display:block' }, [m.plate, m.by !== 'водитель ' + m.driver ? 'записал ' + m.by : '', m.comment].filter(Boolean).join(', '))),
+          el('td', null, m.base), el('td', { class: 'num' }, gas(m)),
+          can ? el('td', null, el('button', { onclick: () => fix(m) }, 'Изменить'), ' ', el('button', { onclick: () => confirmBox(`Удалить запись: ${m.number}, ${m.kind === 'in' ? 'привёз' : 'увёз'} ${m.driver}?`, 'Удалить', () => api('/api/logist/container-moves/' + m.id, 'DELETE')) }, 'Удалить')) : null)))))
+        : el('p', { class: 'empty' }, 'Записей пока нет.')));
+}
 
 // ----- баланс газа за месяц: базы и машины в тоннах, что не сходится и почему
 let balMonth = today.slice(0, 7);

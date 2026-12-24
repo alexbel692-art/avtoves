@@ -1943,7 +1943,7 @@ def test_stock_cabinet_balances_and_movement(env):
         page.fill("#l-pass", "parol-ostatkov")
         page.click("#l-enter")
         expect(page.locator("aside .brand small")).to_have_text("Кабинет остатков и движения")
-        expect(page.locator("nav button[data-tab]")).to_have_text(["Остатки на базах", "Баланс газа", "Отчёт за месяц, т", "Газ по машинам", "Отчёт за день", "Топливо по машинам", "Мой пароль"])
+        expect(page.locator("nav button[data-tab]")).to_have_text(["Остатки на базах", "Баланс газа", "Контейнеры", "Отчёт за месяц, т", "Газ по машинам", "Отчёт за день", "Топливо по машинам", "Мой пароль"])
         expect(page.locator("#base-receipt")).to_have_count(0)
         page.click("#base-all")
         expect(page.locator("#base-month")).to_have_text("всё время")

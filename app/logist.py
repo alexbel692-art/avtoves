@@ -30,7 +30,7 @@ from . import settings as st
 from .plates import normalize as norm_plate
 from .routing import PRECISE, RouteError, Routing, best_order
 from . import bases as gas_bases
-from . import care, garage, gasflow, parts
+from . import care, containers, garage, gasflow, parts
 from .updates import Updates
 from .amocrm import ROLES as AMO_ROLES, AmoCRM, AmoError, clean_domain
 from .stavtrack import Stavtrack, StError, lpg_pct
@@ -516,6 +516,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
     db = ctx.db
     init_db(db)
     gas_bases.init(db)
+    containers.init(db)
     garage.init(db)
     parts.init(db)
     care.init(db)
@@ -924,6 +925,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
             "base_loads": base_ops(d["id"], since, "loading"),
             "base_returns": base_ops(d["id"], since, "return"),          # поле есть — сервер умеет «Слил на базу»
             "max_pct": max_pct(),
+            "containers": containers.state(db),                          # поле есть — сервер знает контейнеры
+            "container_moves": containers.moves(db, "m.ts>=?", ((datetime.now() - timedelta(days=30)).isoformat(timespec="seconds"),), 100),
             "road": road_info(plate),
             "tank_live": await tank_live(plate, trailer),
             "base": base_point(),
@@ -955,8 +958,9 @@ def build_routes(ctx, public: bool) -> list[Route]:
         except DriverError as ex:
             raise Bad(str(ex), 409) from ex
         t = db.trip(res["trip"]["id"]) if res.get("trip") else {}
+        containers.settle(db, density(), plate)
         gas = None
-        if t.get("gas_in") is not None:
+        if t.get("gas_in") is not None and not b.get("container"):          # с контейнером вес минус тара — не газ в цистерне
             kg = t["gas_out"] if t.get("gas_out") is not None else t["gas_in"]
             gas = {"kg": kg, "liters": round(kg / density())}
             # объём: у машины с цистерной и прицепом — обе цистерны вместе
@@ -1185,6 +1189,83 @@ def build_routes(ctx, public: bool) -> list[Route]:
         if kind == "return":
             ctx.ctrl.event(f"Водитель {d['name']}: слил на базу {base[0]['name']} {fmt_num(round(kg / 1000, 3))} т, {plate}")
 
+    # ---- танк-контейнеры: кто привёз, кто увёз
+    def container_for(b: dict, by: str) -> dict:
+        """Контейнер из списка или новый: водитель может вписать номер, которого ещё нет."""
+        if b.get("container_id"):
+            rows = db.q("SELECT * FROM containers WHERE id=?", (b["container_id"],))
+            if not rows:
+                raise Bad("Контейнер не найден")
+            return rows[0]
+        number = containers.norm(b.get("number"))
+        if not 4 <= len(number) <= 15 or not re.search(r"\d", number):
+            raise Bad("Номер контейнера: от 4 до 15 букв и цифр, например TCNU1234567")
+        db.x("INSERT INTO containers(number, created, created_by) VALUES(?,?,?) ON CONFLICT(number) DO UPDATE SET active=1",
+             (number, now_iso(), by))
+        return db.q("SELECT * FROM containers WHERE number=?", (number,))[0]
+
+    def tonnes_kg(value) -> float | None:
+        if value in (None, ""):
+            return None
+        t = num_or_none(value, "Газ в контейнере, тонн", 40)
+        return None if t is None else round(t * 1000, 1)
+
+    def container_move(b: dict, by: str, by_driver: dict | None = None, op_id: str | None = None) -> int:
+        kind = b.get("kind")
+        if kind not in containers.KINDS:
+            raise Bad("Выберите: привёз или увёз")
+        base = db.q("SELECT * FROM bases WHERE id=? AND active=1", (b.get("base_id"),))
+        if not base:
+            raise Bad("Выберите базу")
+        who = db.q("SELECT * FROM drivers WHERE id=? AND active=1", (b.get("driver_id"),))
+        if not who:
+            raise Bad("Выберите, кто привёз" if kind == "in" else "Выберите, кто увёз")
+        who = who[0]
+        ts, kg = local_ts(b.get("ts") or b.get("at")), tonnes_kg(b.get("tonnes"))
+        if ts[:16] == now_iso()[:16] and ts[17:] == "00":        # в кабинете время до минуты: «сейчас» — это после уже записанного
+            ts = now_iso()
+        plate = norm_plate(str(b.get("plate") or ""))[0] or combo_of(who)[0]
+        note = text(b.get("comment"), "Комментарий", 200, False)
+        c = container_for(b, by)
+        same = containers.twin(db, c["id"], kind, base[0]["id"], ts)
+        if same:
+            raise Bad(f"Уже записано: {c['number']} {containers.KINDS[kind]} {same['driver']}, {parts.ru(same['ts'])} {same['ts'][11:16]}, база {same['base']}")
+        mid = db.x("INSERT INTO container_moves(op_id,container_id,kind,base_id,driver_id,driver,by_driver_id,by_name,plate,ts,kg,src,comment,created) "
+                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                   (op_id, c["id"], kind, base[0]["id"], who["id"], who["name"], by_driver and by_driver["id"], by, plate, ts, kg,
+                    "" if kg is None else "hand", note, now_iso()))
+        containers.touched(db, plate, ts)
+        containers.sync_base(db, mid, density())
+        containers.settle(db, density(), mid=mid)
+        what = f"контейнер {c['number']} {containers.KINDS[kind]} {who['name']}, база {base[0]['name']}"
+        ctx.ctrl.event(f"{by}: {what}")
+        if by_driver and by_driver["id"] != who["id"] or not by_driver:
+            push(who["id"], "Контейнер записан на вас", f"{by}: вы {'привезли' if kind == 'in' else 'увезли'} {c['number']}, база {base[0]['name']}. "
+                 "Если это не так, позвоните логисту.")
+        return mid
+
+    def container_drop(m: dict):
+        db.x("UPDATE container_moves SET deleted=? WHERE id=?", (now_iso(), m["id"]))
+        containers.sync_base(db, m["id"], density())
+        containers.touched(db, m["plate"], m["ts"])
+
+    def apply_container(d: dict, op: dict):
+        oid = text(op.get("id"), "Код записи", 64)
+        have = db.q("SELECT by_driver_id FROM container_moves WHERE op_id=?", (oid,))
+        if have:
+            if have[0]["by_driver_id"] != d["id"]:
+                raise Bad("Код записи уже занят")
+            return
+        container_move(op, "водитель " + d["name"], d, oid)
+
+    def apply_container_delete(d: dict, op: dict):
+        rows = db.q("SELECT * FROM container_moves WHERE op_id=? AND by_driver_id=?", (text(op.get("id"), "Код записи", 64), d["id"]))
+        if not rows or rows[0]["deleted"]:
+            return
+        if rows[0]["created"][:10] != now_iso()[:10]:
+            raise Bad("Запись о контейнере можно удалить только в тот же день, дальше через логиста")
+        container_drop(rows[0])
+
     def apply_fuel(d: dict, op: dict):
         """Водитель заправил машину топливом (дизель): литры, сумма, фото чека. Пробег — по трекеру."""
         fid = text(op.get("id"), "Код заправки", 64)
@@ -1364,7 +1445,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
                 kinds = {"unload": apply_unload, "delete": apply_delete, "order_fail": apply_order_fail,
                          "refuel": apply_refuel, "order_status": apply_order_status, "fuel": apply_fuel,
                          "base_load": apply_base_load, "base_return": apply_base_return, "issue": apply_issue, "order_pass": apply_order_pass,
-                         "day_close": apply_day_close}
+                         "day_close": apply_day_close, "container": apply_container, "container_delete": apply_container_delete}
                 if not isinstance(op, dict) or op.get("type") not in kinds:
                     raise Bad("Неизвестный тип записи")
                 kinds[op["type"]](d, op)
@@ -3006,6 +3087,8 @@ def build_routes(ctx, public: bool) -> list[Route]:
         row = db.q("SELECT * FROM base_moves WHERE id=? AND deleted IS NULL", (mid,))
         if not row:
             raise Bad("Запись не найдена", 404)
+        if str(row[0].get("op_id") or "").startswith("cont:"):
+            raise Bad("Это газ контейнера: измените или удалите запись в разделе «Контейнеры»")
         if u["role"] == "stock":
             raise Bad("В кабинете остатков и движения только просмотр", 403)
         if u["role"] == "storekeeper" and (row[0]["created_by"] != u["login"] or
@@ -3016,6 +3099,78 @@ def build_routes(ctx, public: bool) -> list[Route]:
         log_change(u, "База", f"{bn[0]['name'] if bn else ''}: {gas_bases.KINDS[row[0]['kind']].lower()} за {parts.ru(row[0]['ts'])}",
                    f"{care.num(round(row[0]['liters'] * density() / 1000, 3))} т", "удалено")
         ctx.ctrl.event(f"Логист {u['login']}: удалена запись движения газа на базе")
+        return JSONResponse({"ok": True})
+
+    # ---- раздел «Контейнеры»
+    @handler
+    async def containers_api(request: Request):
+        """Где контейнеры и вся их история; POST — добавить или изменить контейнер."""
+        u = logist_of(request) if request.method == "POST" else stock_of(request)
+        if request.method == "GET":
+            containers.settle(db, density())
+            return JSONResponse({"containers": containers.state(db), "moves": containers.moves(db),
+                                 "bases": db.q("SELECT id, name, scale FROM bases WHERE active=1 ORDER BY id"),
+                                 "drivers": db.q("SELECT id, name FROM drivers WHERE active=1 ORDER BY name")})
+        b = await body(request)
+        tare, tank = num_or_none(b.get("tare"), "Вес пустого, кг", 20000), num_or_none(b.get("tank_l"), "Объём, л", 60000)
+        note = text(b.get("note"), "Примечание", 200, False)
+        if b.get("id"):
+            number = containers.norm(b.get("number"))
+            other = db.q("SELECT id FROM containers WHERE number=? AND id<>?", (number, b["id"]))
+            if other:
+                raise Bad(f"Контейнер {number} уже есть в списке")
+            if not 4 <= len(number) <= 15 or not re.search(r"\d", number):
+                raise Bad("Номер контейнера: от 4 до 15 букв и цифр, например TCNU1234567")
+            db.x("UPDATE containers SET number=? WHERE id=?", (number, b["id"]))
+            cid = b["id"]
+            for m in db.q("SELECT id FROM container_moves WHERE container_id=? AND deleted IS NULL", (cid,)):
+                containers.sync_base(db, m["id"], density())
+        else:
+            cid = container_for({"number": b.get("number")}, u["login"])["id"]
+        db.x("UPDATE containers SET tare=?, tank_l=?, note=? WHERE id=?", (tare, tank, note, cid))
+        containers.settle(db, density())
+        log_change(u, "Контейнер", containers.norm(b.get("number")), "", f"пустой {fmt_num(tare)} кг" if tare else "без веса пустого")
+        return JSONResponse({"ok": True, "id": cid})
+
+    @handler
+    async def container_hide(request: Request):
+        u = logist_of(request)
+        rows = db.q("SELECT number FROM containers WHERE id=? AND active=1", (request.path_params["cid"],))
+        if not rows:
+            raise Bad("Контейнер не найден", 404)
+        db.x("UPDATE containers SET active=0 WHERE id=?", (request.path_params["cid"],))
+        log_change(u, "Контейнер", rows[0]["number"], "", "убран из списка")
+        return JSONResponse({"ok": True})
+
+    @handler
+    async def container_move_api(request: Request):
+        """Логист: записать перевозку, поправить газ и водителя, удалить."""
+        u = logist_of(request)
+        mid = request.path_params.get("mid")
+        if not mid:
+            return JSONResponse({"ok": True, "id": container_move(await body(request), "логист " + (u["name"] or u["login"]))})
+        rows = db.q("SELECT m.*, c.number FROM container_moves m JOIN containers c ON c.id=m.container_id WHERE m.id=? AND m.deleted IS NULL", (mid,))
+        if not rows:
+            raise Bad("Запись не найдена", 404)
+        m = rows[0]
+        obj = f"{m['number']}: {containers.KINDS[m['kind']]} {m['driver']}, {parts.ru(m['ts'])}"
+        show = lambda kg: "газ не указан" if kg is None else f"{care.num(round(kg / 1000, 3))} т"      # noqa: E731
+        if request.method == "DELETE":
+            container_drop(m)
+            log_change(u, "Контейнер", obj, show(m["kg"]), "удалено")
+            return JSONResponse({"ok": True})
+        b = await body(request)
+        who = db.q("SELECT id, name FROM drivers WHERE id=?", (b.get("driver_id"),))
+        if not who:
+            raise Bad("Выберите водителя")
+        kg = tonnes_kg(b.get("tonnes"))
+        # не меняли посчитанное по весам — пусть и дальше считается само
+        hand = kg is not None and not (m["src"] == "scale" and kg == m["kg"])
+        db.x("UPDATE container_moves SET driver_id=?, driver=?, kg=?, src=? WHERE id=?",
+             (who[0]["id"], who[0]["name"], kg, "hand" if hand else "scale" if kg is not None else "", mid))
+        containers.sync_base(db, mid, density())
+        containers.settle(db, density(), mid=mid)
+        log_change(u, "Контейнер", obj, f"{m['driver']}, {show(m['kg'])}", f"{who[0]['name']}, {show(kg)}")
         return JSONResponse({"ok": True})
 
     # ---- дозаправки цистерн газом: точки заправки и учёт по дням
@@ -3964,6 +4119,7 @@ def build_routes(ctx, public: bool) -> list[Route]:
         if not 8 <= now.hour < 23:
             return []
         sent = []
+        containers.settle(db, density())             # ДУТ мог прийти позже взвешивания
         for what in care.docs_to_remind(db, now.date()):
             push_staff("mechanic", "Документы машины", what)
             sent.append(("mechanic", what))
@@ -4423,6 +4579,10 @@ def build_routes(ctx, public: bool) -> list[Route]:
         Route("/api/logist/search", search_api),
         Route("/api/logist/driver-day", driver_day_api),
         Route("/api/logist/today", today_api),
+        Route("/api/logist/containers", containers_api, methods=["GET", "POST"]),
+        Route("/api/logist/containers/{cid:int}", container_hide, methods=["DELETE"]),
+        Route("/api/logist/container-moves", container_move_api, methods=["POST"]),
+        Route("/api/logist/container-moves/{mid:int}", container_move_api, methods=["PATCH", "DELETE"]),
         Route("/api/logist/bases/moves", base_move_api, methods=["POST"]),
         Route("/api/logist/bases/moves/{mid:int}", base_move_delete, methods=["DELETE"]),
         Route("/api/logist/refuels", refuels_api, methods=["GET", "POST"]),
